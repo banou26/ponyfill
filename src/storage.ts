@@ -52,11 +52,26 @@
  *
  *     if (quota - usage < someFloor) { ... }   // can never be true on Chromium
  *
- * Nothing here papers over that, because there is no honest number to substitute: on Chromium you
- * really can write 10 more GiB, so the platform's answer is true. It is written down here because
- * the two shapes are indistinguishable at rest, which is how the difference went unnoticed long
- * enough to leave four of ripple's storage tests failing for months against a condition that could
- * never occur.
+ * It is written down here because the two shapes are indistinguishable at rest, which is how the
+ * difference went unnoticed long enough to leave four of ripple's storage tests failing for months
+ * against a condition that could never occur.
+ *
+ * ### On Chromium the headroom is not the room
+ *
+ * Chromium's floating figure is its `StaticStorageQuota` feature, on by default since Chromium 149
+ * (`storage/browser/quota/quota_features.cc`: disabled at 145.0.7632.6, enabled at 149.0.7827.55). It
+ * reports `quota = usage + min(10 GiB, total rounded up to a GiB)` so that the figure says nothing
+ * about the device, while writes are still refused at the REAL quota, which can be far lower:
+ *
+ * | Chrome, private context | reported headroom | real quota (feature disabled) |
+ * | --- | --- | --- |
+ * | 151.0.7922.34, macOS, 24 GiB RAM, 2026-12-01 | 4 GiB, unmoved by 128 MiB written | 1,621,287,570, fell byte for byte |
+ * | 149.0.7827.55 (Chrome for Testing), 15 GiB RAM, ripple's APP-1234 | 3 GiB, unmoved by 768 MiB written | 981 MB |
+ *
+ * So on Chromium `quota - usage` can promise more than a write will be allowed, and no API states the
+ * real figure: only a refused write (`QuotaExceededError`) shows it. A caller that must not fill the
+ * origin keeps a size budget of its own and treats that refusal as the signal. Nothing here can
+ * substitute a better number, because the platform gives none.
  */
 
 /**
@@ -154,8 +169,9 @@ const reconcile = (estimate: StorageEstimate, walked: number | null): number | u
 /**
  * The narrowest quota this origin has reported, which is the one that gets reported back.
  *
- * THE DIVERGENCE, AND THE PICK. `quota - usage` already means the same on both engines: bytes you
- * can still write. What diverges is `quota` as a TOTAL, and Chromium never states one. It states
+ * THE DIVERGENCE, AND THE PICK. `quota - usage` is meant as the same thing on both engines: bytes you
+ * can still write (on Chromium an overstatement of them, see the top of this file). What diverges is
+ * `quota` as a TOTAL, and Chromium never states one. It states
  * `usage + headroom`, recomputed on every read, so the number grows as you fill the origin: measured
  * 10.737 GB rising to 12.353 GB across 1.615 GB written. Firefox states a real total and holds it.
  *
@@ -168,11 +184,11 @@ const reconcile = (estimate: StorageEstimate, walked: number | null): number | u
  *
  * So the behaviour picked here is FIREFOX'S: a ceiling, and a ceiling does not rise because you put
  * something under it. It is implemented as the lowest quota seen for this origin, which needs no
- * probe and no user agent sniffing, and it is TRUE in the strong sense: the platform really did say
- * the origin could hold this much, and nothing here invents a number the platform never stated.
+ * probe and no user agent sniffing, and nothing here invents a number the platform never stated. It
+ * is the platform's word, not a promise: on Chromium 149 and later a write can be refused below it.
  *
  * The cost is deliberate and is in the safe direction. On Chromium, once some bytes are written, the
- * reported headroom is smaller than what could really be written, so a caller reclaims cache
+ * reported headroom is smaller than the platform's own next figure, so a caller reclaims cache
  * slightly early. Cache is the thing that can be fetched again; a caller that never reclaims because
  * it never sees pressure is the failure this replaces.
  *
