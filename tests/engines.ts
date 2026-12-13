@@ -21,7 +21,21 @@ const webkitServer = process.env.PW_WEBKIT_WS
 
 /** Each engine a suite can drive, headless and muted, with no launcher where this machine has no such browser. */
 export const engines: [string, (() => Promise<Browser>) | undefined][] = [
-  ['Chromium', chrome ? () => chromium.launch({ executablePath: chrome, args: ['--mute-audio'] }) : undefined],
+  [
+    'Chromium',
+    chrome
+      ? () => chromium.launch({ executablePath: chrome, args: ['--mute-audio'] })
+      : (process.platform === 'darwin' && existsSync(chromium.executablePath())
+          ? () => chromium.launch({ args: ['--mute-audio'] })
+          : undefined),
+  ],
   ['Firefox', firefoxPath ? () => firefox.launch({ executablePath: firefoxPath, firefoxUserPrefs: { 'media.volume_scale': '0.0' } }) : undefined],
-  ['WebKit', webkitServer ? () => webkit.connect(webkitServer) : undefined],
+  [
+    'WebKit',
+    webkitServer
+      ? () => webkit.connect(webkitServer)
+      : (process.platform === 'darwin' && existsSync(webkit.executablePath())
+          ? () => webkit.launch()
+          : undefined),
+  ],
 ]

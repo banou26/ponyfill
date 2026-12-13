@@ -475,6 +475,39 @@ stubs and runtime codec filters still apply. Where neither global exists, `isTyp
 `MediaSource.prototype` is not the native prototype and subclassing `MediaSource` does not attach
 subclass methods.
 
+### `play`
+
+`HTMLMediaElement.play()`, taking the media element first, from `@banou/ponyfill/media-source` only,
+nudging a WebKit media clock that freezes after an initial seek overlaps buffered startup.
+
+```ts
+import { play } from '@banou/ponyfill/media-source'
+
+await play(video)
+```
+
+Measured 2026-12-14 on macOS (`banou-mac`), headless and muted (`https://rig.test/` origin),
+appending an init chunk and first 2 s fMP4 segment, calling `play()` and seeking while remaining
+segments and `endOfStream()` append (Playwright macOS Firefox Nightly failed headless launch and was
+not measured):
+
+| case | Chromium 151 | WebKit 26.5 |
+| --- | --- | --- |
+| ordinary A/V HLS (`elst`, `0.267s`, `0.4s`, `2.0s`) | `0/24` stalled | `17/36` stalled (`readyState` 4) |
+| ordinary A/V fMP4 without `elst` (`0.4s`, `2.0s`) | not measured | `14/24` stalled |
+| video-only H.264 Main (`tiles.mp4`, `0.267s`, `0.4s`, `2.0s`) | `0/24` stalled | `19/36` stalled |
+| video-only zero-start no-B-frames (`0.4s`, `2.0s`) | not measured | `17/24` stalled |
+| `ManagedMediaSource` (`srcObject`, `tiles.mp4`, `0.4s`) | absent | `5/12` stalled (`7/12` in recovery run) |
+| awaiting `seeked` before `play()` (`tiles.mp4`, `0.4s`) | `0/12` stalled | `0/12` stalled |
+| with `play(video)` (`av-mse-sample`, `ManagedMediaSource`, `tiles.mp4`) | `18/18` pass (`0` post-resolve `seeking`) | `18/18` + `8/8` + `24/24` pass (`16` nudged on `tiles.mp4`, `0` post-resolve `seeking`) |
+
+**Calls `media.play()` synchronously and keeps the resolve timing untouched.** Once `play()` resolves,
+it checks `currentTime` at 150 ms and 300 ms if `readyState >= 3`, `!paused`, `!seeking`, `!ended`,
+`playbackRate >= 0.25`, the document is visible, the source is unchanged, and `buffered` holds media
+ahead. When the clock has not moved by 5 ms, a single `playbackRate = 0` then restore nudges the
+pipeline without dispatching `seeking`. Pause, seek, abort, emptied, error, ended, or another
+`play(media)` cancels the check at once.
+
 ### `requestFullscreen`, `exitFullscreen`, `fullscreenEnabled`, `fullscreenElement`
 
 `Element.requestFullscreen()`, `Document.exitFullscreen()`, and state helpers, taking the target

@@ -1,12 +1,15 @@
 import type { Browser, JSHandle } from 'playwright-core'
 
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compileFunction } from 'node:vm'
 import { build } from 'vite-plus'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
+import * as RootExports from '../src/index'
+import * as EntryExports from '../src/media-source'
 import { MediaSource as RootMediaSource } from '../src/index'
-import { MediaSource as EntryMediaSource } from '../src/media-source'
+import { MediaSource as EntryMediaSource, play } from '../src/media-source'
 import { engines } from './engines'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -24,7 +27,37 @@ const bundle = async (minify: boolean) => {
 
 const built = bundle(false)
 
-type Module = { MediaSource: typeof globalThis.MediaSource }
+type Module = {
+  MediaSource: typeof globalThis.MediaSource
+  play: typeof play
+}
+
+const AV_SAMPLE_PATH = join(import.meta.dirname, 'fixtures', 'av-mse-sample.mp4')
+const AV_SAMPLE_MIME = 'video/mp4; codecs="avc1.4d400a, mp4a.40.2"'
+
+const splitMoofSegments = (buf: Buffer): string[] => {
+  const segs: string[] = []
+  let off = 0
+  let curStart = 0
+  let seenMoof = false
+  while (off + 8 <= buf.length) {
+    let size = buf.readUInt32BE(off)
+    const type = buf.toString('ascii', off + 4, off + 8)
+    if (size === 1) size = Number(buf.readBigUInt64BE(off + 8))
+    else if (size === 0) size = buf.length - off
+    if (size < 8 || off + size > buf.length) break
+    if (type === 'moof') {
+      segs.push(buf.subarray(curStart, off).toString('base64'))
+      curStart = off
+      seenMoof = true
+    }
+    off += size
+  }
+  if (seenMoof && curStart < buf.length) segs.push(buf.subarray(curStart).toString('base64'))
+  return segs
+}
+
+const AV_SAMPLE_SEGMENTS = splitMoofSegments(readFileSync(AV_SAMPLE_PATH))
 
 const thrownBy = (run: () => unknown) => {
   try { run() } catch (error) { return error }
@@ -131,6 +164,334 @@ describe('MediaSource over platform globals', () => {
   })
 })
 
+type FakeRanges = Array<[number, number]>
+
+const makeTimeRanges = (ranges: FakeRanges): TimeRanges => ({
+  length: ranges.length,
+  start: (index: number) => ranges[index]![0],
+  end: (index: number) => ranges[index]![1],
+})
+
+const makeFakeMedia = (overrides: {
+  playImpl?: () => Promise<void>
+  currentTime?: number
+  readyState?: number
+  paused?: boolean
+  seeking?: boolean
+  ended?: boolean
+  error?: MediaError | null
+  playbackRate?: number
+  visibilityState?: DocumentVisibilityState
+  currentSrc?: string
+  srcObject?: MediaProvider | null
+  duration?: number
+  buffered?: FakeRanges
+  seekable?: FakeRanges
+} = {}) => {
+  const listeners = new Map<string, Set<EventListener>>()
+  const rateHistory: number[] = []
+  let playCalls = 0
+  let currentTime = overrides.currentTime ?? 0.4
+  let readyState = overrides.readyState ?? 4
+  let paused = overrides.paused ?? false
+  let seeking = overrides.seeking ?? false
+  let ended = overrides.ended ?? false
+  let error = overrides.error ?? null
+  let rate = overrides.playbackRate ?? 1
+  let visibilityState: DocumentVisibilityState = overrides.visibilityState ?? 'visible'
+  let currentSrc = 'currentSrc' in overrides ? overrides.currentSrc! : 'blob:https://rig.test/1'
+  let srcObject: MediaProvider | null = overrides.srcObject ?? null
+  const duration = overrides.duration ?? 10
+  let buffered: FakeRanges = overrides.buffered ?? [[0, 10]]
+  let seekable: FakeRanges = overrides.seekable ?? [[0, 10]]
+
+  const media = {
+    get currentTime() { return currentTime },
+    set currentTime(value: number) { currentTime = value },
+    get readyState() { return readyState },
+    set readyState(value: number) { readyState = value },
+    get paused() { return paused },
+    set paused(value: boolean) { paused = value },
+    get seeking() { return seeking },
+    set seeking(value: boolean) { seeking = value },
+    get ended() { return ended },
+    set ended(value: boolean) { ended = value },
+    get error() { return error },
+    set error(value: MediaError | null) { error = value },
+    get playbackRate() { return rate },
+    set playbackRate(value: number) {
+      rate = value
+      rateHistory.push(value)
+    },
+    get currentSrc() { return currentSrc },
+    set currentSrc(value: string) { currentSrc = value },
+    get srcObject() { return srcObject },
+    set srcObject(value: MediaProvider | null) { srcObject = value },
+    get duration() { return duration },
+    get buffered() { return makeTimeRanges(buffered) },
+    get seekable() { return makeTimeRanges(seekable) },
+    ownerDocument: {
+      get visibilityState() { return visibilityState },
+    },
+    play() {
+      playCalls++
+      return overrides.playImpl ? overrides.playImpl() : Promise.resolve()
+    },
+    addEventListener(type: string, listener: EventListener) {
+      let set = listeners.get(type)
+      if (!set) {
+        set = new Set()
+        listeners.set(type, set)
+      }
+      set.add(listener)
+    },
+    removeEventListener(type: string, listener: EventListener) {
+      listeners.get(type)?.delete(listener)
+    },
+  }
+
+  const dispatch = (type: string) => {
+    for (const listener of Array.from(listeners.get(type) ?? [])) {
+      listener(new Event(type))
+    }
+  }
+
+  const listenerCount = () => {
+    let total = 0
+    for (const set of listeners.values()) total += set.size
+    return total
+  }
+
+  return {
+    media: media as unknown as HTMLMediaElement,
+    rateHistory,
+    getPlayCalls: () => playCalls,
+    setTime: (value: number) => { currentTime = value },
+    setReadyState: (value: number) => { readyState = value },
+    setPaused: (value: boolean) => { paused = value },
+    setSeeking: (value: boolean) => { seeking = value },
+    setEnded: (value: boolean) => { ended = value },
+    setError: (value: MediaError | null) => { error = value },
+    setRateDirect: (value: number) => { rate = value },
+    setVisibility: (value: DocumentVisibilityState) => { visibilityState = value },
+    setCurrentSrc: (value: string) => { currentSrc = value },
+    setSrcObject: (value: MediaProvider | null) => { srcObject = value },
+    setBuffered: (ranges: FakeRanges) => { buffered = ranges },
+    setSeekable: (ranges: FakeRanges) => { seekable = ranges },
+    dispatch,
+    listenerCount,
+  }
+}
+
+describe('play over HTMLMediaElement', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is exported only from @banou/ponyfill/media-source, never from root, and writes no globals', () => {
+    expect('play' in RootExports).toBe(false)
+    expect('MediaSource' in EntryExports).toBe(true)
+    expect('play' in EntryExports).toBe(true)
+
+    const before = Object.getOwnPropertyNames(globalThis)
+    const fake = makeFakeMedia({ playImpl: () => Promise.resolve() })
+    const p = play(fake.media)
+    expect(fake.getPlayCalls()).toBe(1)
+    expect(Object.getOwnPropertyNames(globalThis)).toEqual(before)
+    return p
+  })
+
+  it('delegates synchronously, preserves rejection identity, and cleans listeners on reject', async () => {
+    vi.useFakeTimers()
+    for (const errName of ['NotAllowedError', 'AbortError']) {
+      const rejection = new DOMException(`${errName} reason`, errName)
+      let rejected = false
+      const fake = makeFakeMedia({
+        playImpl: () => Promise.reject(rejection),
+      })
+      const p = play(fake.media)
+      expect(fake.getPlayCalls()).toBe(1)
+      expect(fake.listenerCount()).toBeGreaterThan(0)
+      try {
+        await p
+      } catch (err) {
+        rejected = true
+        expect(err).toBe(rejection)
+      }
+      expect(rejected).toBe(true)
+      expect(fake.listenerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(fake.rateHistory).toEqual([])
+    }
+  })
+
+  it('leaves playbackRate untouched when currentTime advances before 150ms or between 150ms and 300ms', async () => {
+    vi.useFakeTimers()
+
+    const early = makeFakeMedia({ currentTime: 0.4 })
+    await play(early.media)
+    await vi.advanceTimersByTimeAsync(100)
+    early.setTime(0.5)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(early.rateHistory).toEqual([])
+    expect(early.listenerCount()).toBe(0)
+
+    const second = makeFakeMedia({ currentTime: 0.4 })
+    await play(second.media)
+    await vi.advanceTimersByTimeAsync(160)
+    expect(second.rateHistory).toEqual([])
+    second.setTime(0.45)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(second.rateHistory).toEqual([])
+    expect(second.listenerCount()).toBe(0)
+  })
+
+  it('toggles playbackRate to 0 and back once at 300ms when frozen, preserving custom playbackRate and edit-shifted buffers', async () => {
+    vi.useFakeTimers()
+
+    for (const rate of [1, 1.5]) {
+      const fake = makeFakeMedia({
+        currentTime: 0.267,
+        playbackRate: rate,
+        buffered: [[0.333, 24.333]],
+        duration: 24.333,
+      })
+      await play(fake.media)
+      // Pre-resolve seeking is intentionally ignored after resolve once seek finishes.
+      await vi.advanceTimersByTimeAsync(150)
+      expect(fake.rateHistory).toEqual([])
+      await vi.advanceTimersByTimeAsync(150)
+      expect(fake.rateHistory).toEqual([0, rate])
+      expect(fake.media.playbackRate).toBe(rate)
+      expect(fake.listenerCount()).toBe(0)
+
+      // Never fires a second time.
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(fake.rateHistory).toEqual([0, rate])
+    }
+  })
+
+  it('does not treat a pre-resolve initial seek as cancellation, yet cancels on post-resolve seeking', async () => {
+    vi.useFakeTimers()
+
+    // Initial seek while play() is pending: still recovers if frozen afterward.
+    let resolvePending!: () => void
+    const preSeek = makeFakeMedia({
+      currentTime: 0.4,
+      playImpl: () => new Promise<void>((r) => { resolvePending = r }),
+    })
+    const p1 = play(preSeek.media)
+    preSeek.setSeeking(true)
+    preSeek.dispatch('seeking')
+    preSeek.setSeeking(false)
+    preSeek.dispatch('seeked')
+    resolvePending()
+    await p1
+    await vi.advanceTimersByTimeAsync(350)
+    expect(preSeek.rateHistory).toEqual([0, 1])
+
+    // Post-resolve intentional seek: must cancel recovery immediately.
+    const postSeek = makeFakeMedia({ currentTime: 0.4 })
+    await play(postSeek.media)
+    await vi.advanceTimersByTimeAsync(50)
+    postSeek.setSeeking(true)
+    postSeek.dispatch('seeking')
+    postSeek.setTime(5.0)
+    postSeek.setSeeking(false)
+    postSeek.dispatch('seeked')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(postSeek.rateHistory).toEqual([])
+    expect(postSeek.listenerCount()).toBe(0)
+  })
+
+  it('cancels on pause, abort, emptied, error, ended, source changes, low playbackRate, hidden visibility, low readyState, unseekable, near-EOF, stale buffer, or newer play()', async () => {
+    vi.useFakeTimers()
+
+    // Pause before resolve
+    let resPauseBefore!: () => void
+    const pauseBefore = makeFakeMedia({ playImpl: () => new Promise<void>(r => { resPauseBefore = r }) })
+    const pPauseBefore = play(pauseBefore.media)
+    pauseBefore.setPaused(true)
+    pauseBefore.dispatch('pause')
+    resPauseBefore()
+    await pPauseBefore
+    await vi.advanceTimersByTimeAsync(400)
+    expect(pauseBefore.rateHistory).toEqual([])
+    expect(pauseBefore.listenerCount()).toBe(0)
+
+    // Events after resolve
+    for (const ev of ['pause', 'abort', 'emptied', 'error', 'ended'] as const) {
+      const f = makeFakeMedia()
+      await play(f.media)
+      if (ev === 'pause') f.setPaused(true)
+      if (ev === 'ended') f.setEnded(true)
+      if (ev === 'error') f.setError({ code: 3 } as MediaError)
+      f.dispatch(ev)
+      await vi.advanceTimersByTimeAsync(400)
+      expect(f.rateHistory, `event ${ev}`).toEqual([])
+      expect(f.listenerCount(), `listeners after ${ev}`).toBe(0)
+    }
+
+    // Source swap
+    const srcSwap = makeFakeMedia()
+    await play(srcSwap.media)
+    srcSwap.setCurrentSrc('blob:https://rig.test/2')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(srcSwap.rateHistory).toEqual([])
+
+    const srcObjSwap = makeFakeMedia({ currentSrc: '', srcObject: {} as MediaProvider })
+    await play(srcObjSwap.media)
+    srcObjSwap.setSrcObject({} as MediaProvider)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(srcObjSwap.rateHistory).toEqual([])
+
+    // playbackRate drop via ratechange
+    const rateDrop = makeFakeMedia({ playbackRate: 1 })
+    await play(rateDrop.media)
+    rateDrop.setRateDirect(0.2)
+    rateDrop.dispatch('ratechange')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(rateDrop.rateHistory).toEqual([])
+
+    // Guard states checked at 150ms
+    const hidden = makeFakeMedia({ visibilityState: 'hidden' })
+    await play(hidden.media)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(hidden.rateHistory).toEqual([])
+
+    const lowReady = makeFakeMedia({ readyState: 2 })
+    await play(lowReady.media)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lowReady.rateHistory).toEqual([])
+
+    const unseekable = makeFakeMedia({ seekable: [] })
+    await play(unseekable.media)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(unseekable.rateHistory).toEqual([])
+
+    const nearEof = makeFakeMedia({ currentTime: 9.95, duration: 10, buffered: [[0, 10]] })
+    await play(nearEof.media)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(nearEof.rateHistory).toEqual([])
+
+    const unbuffered = makeFakeMedia({ currentTime: 3.0, duration: 10, buffered: [[0, 2]] })
+    await play(unbuffered.media)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(unbuffered.rateHistory).toEqual([])
+
+    // Superseding play() cancels the first watch cleanly
+    const two = makeFakeMedia()
+    await play(two.media)
+    await vi.advanceTimersByTimeAsync(100)
+    await play(two.media)
+    await vi.advanceTimersByTimeAsync(100)
+    // Only 100ms into second play(), must NOT fire at t=300ms of first play()
+    expect(two.rateHistory).toEqual([])
+    await vi.advanceTimersByTimeAsync(250)
+    expect(two.rateHistory).toEqual([0, 1])
+  })
+})
+
 const ORIGIN = 'https://rig.test'
 
 for (const [engine, launch] of engines) {
@@ -152,6 +513,12 @@ for (const [engine, launch] of engines) {
           const { origin, pathname } = new URL(route.request().url())
           if (origin !== ORIGIN) return route.abort()
           if (pathname === '/media-source.js') return route.fulfill({ contentType: 'text/javascript', body: code })
+          if (pathname === '/av-segments.json') {
+            return route.fulfill({
+              contentType: 'application/json',
+              body: JSON.stringify({ mime: AV_SAMPLE_MIME, segs: AV_SAMPLE_SEGMENTS }),
+            })
+          }
           return route.fulfill({ contentType: 'text/html', body: '<!doctype html><video playsinline muted></video>' })
         })
         await page.goto(`${ORIGIN}/`)
@@ -200,6 +567,7 @@ for (const [engine, launch] of engines) {
         const supported = Ponyfill.isTypeSupported('video/mp4; codecs="avc1.64001f,mp4a.40.2"')
         const ms = new Ponyfill()
         const video = document.createElement('video')
+        if ('disableRemotePlayback' in video) video.disableRemotePlayback = true
         const state = await new Promise<string>((resolve) => {
           const timeout = setTimeout(() => resolve('timeout'), 3_000)
           ms.addEventListener('sourceopen', () => { clearTimeout(timeout); resolve(ms.readyState) }, { once: true })
@@ -223,6 +591,278 @@ for (const [engine, launch] of engines) {
         isInstanceOfPonyfill: true,
         state: 'open',
       })
+    }, 60_000)
+
+    const isDarwinWebKit = engine === 'WebKit' && process.platform === 'darwin'
+
+    const runSegmentedMseCheck = async (
+      page: Awaited<ReturnType<Browser['newPage']>>,
+      module: Module | JSHandle<Module>,
+      options: {
+        trials: Array<{ offset: number, managed?: boolean }>
+        usePonyfillPlay: boolean
+        stopOnFirstStall?: boolean
+      },
+    ) => page.evaluate(async ({ mod, opts }) => {
+      const res = await fetch('/av-segments.json')
+      const { mime, segs: segsB64 } = await res.json() as { mime: string, segs: string[] }
+      const segs = segsB64.map((b64) => {
+        const bin = atob(b64)
+        const u8 = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i)
+        return u8
+      })
+      const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+      const waitEvent = (target: EventTarget, ev: string, timeoutMs = 4000) => new Promise<boolean>((resolve) => {
+        let done = false
+        const to = setTimeout(() => { if (!done) { done = true; target.removeEventListener(ev, onEv); resolve(false) } }, timeoutMs)
+        const onEv = () => { if (!done) { done = true; clearTimeout(to); resolve(true) } }
+        target.addEventListener(ev, onEv, { once: true })
+      })
+      const waitUpdateEnd = (sb: SourceBuffer) => new Promise<void>((resolve, reject) => {
+        const cleanup = () => { sb.removeEventListener('updateend', onEnd); sb.removeEventListener('error', onErr) }
+        const onEnd = () => { cleanup(); resolve() }
+        const onErr = () => { cleanup(); reject(new Error('SourceBuffer error')) }
+        sb.addEventListener('updateend', onEnd)
+        sb.addEventListener('error', onErr)
+      })
+
+      const results: Array<{
+        offset: number
+        stalled: boolean
+        postResolveSeekings: number
+        t0Time: number
+        t1Time: number
+        t0Frames: number
+        t1Frames: number
+        readyState: number
+        paused: boolean
+        seeking: boolean
+      }> = []
+
+      for (const spec of opts.trials) {
+        const video = document.createElement('video')
+        video.playsInline = true
+        video.muted = true
+        video.style.width = '120px'
+        video.style.height = '80px'
+        document.body.appendChild(video)
+
+        const Ctor = spec.managed
+          ? (globalThis as unknown as { ManagedMediaSource: typeof globalThis.MediaSource }).ManagedMediaSource
+          : mod.MediaSource
+        const ms = new Ctor()
+        const url = spec.managed ? null : URL.createObjectURL(ms)
+
+        let postResolveSeekings = 0
+        let playResolved = false
+        const onSeeking = () => { if (playResolved) postResolveSeekings++ }
+        video.addEventListener('seeking', onSeeking)
+
+        const openP = waitEvent(ms, 'sourceopen')
+        if (spec.managed) {
+          video.disableRemotePlayback = true
+          video.srcObject = ms
+        } else {
+          video.src = url!
+        }
+        await openP
+
+        const sb = ms.addSourceBuffer(mime)
+        for (let i = 0; i < 2; i++) {
+          const u = waitUpdateEnd(sb)
+          sb.appendBuffer(segs[i]!)
+          await u
+        }
+
+        const playP = (opts.usePonyfillPlay ? mod.play(video) : video.play()).then(() => { playResolved = true })
+        video.currentTime = spec.offset
+
+        const restP = (async () => {
+          for (let i = 2; i < segs.length; i++) {
+            if (ms.readyState !== 'open') break
+            const u = waitUpdateEnd(sb)
+            sb.appendBuffer(segs[i]!)
+            await u
+          }
+          if (ms.readyState === 'open') ms.endOfStream()
+        })()
+
+        await playP
+        const t0Time = video.currentTime
+        const t0Frames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0
+        await sleep(1_000)
+        const t1Time = video.currentTime
+        const t1Frames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0
+        const readyState = video.readyState
+        const paused = video.paused
+        const seeking = video.seeking
+        const stalled = (t1Time - t0Time <= 0.15) || readyState < 3 || paused || seeking || t1Frames <= t0Frames
+
+        await restP
+        video.removeEventListener('seeking', onSeeking)
+        video.pause()
+        video.removeAttribute('src')
+        video.srcObject = null
+        video.load()
+        if (url) URL.revokeObjectURL(url)
+        video.remove()
+
+        results.push({ offset: spec.offset, stalled, postResolveSeekings, t0Time, t1Time, t0Frames, t1Frames, readyState, paused, seeking })
+        if (opts.stopOnFirstStall && stalled) break
+      }
+      return results
+    }, { mod: module, opts: options })
+
+    it('control: raw video.play() stalls intermittently on macOS WebKit segmented A/V fMP4 and advances elsewhere', async () => {
+      const results = await withPage(async (page, module) =>
+        runSegmentedMseCheck(page, await module(), {
+          trials: Array.from({ length: isDarwinWebKit ? 16 : 6 }, () => ({ offset: 0.4 })),
+          usePonyfillPlay: false,
+          stopOnFirstStall: isDarwinWebKit,
+        }))
+      if (isDarwinWebKit) {
+        const stalled = results.filter(r => r.stalled && r.readyState >= 3 && !r.paused && !r.seeking)
+        expect(stalled.length, `expected a readyState>=3 native WebKit stall, saw ${JSON.stringify(results)}`).toBeGreaterThanOrEqual(1)
+      } else {
+        expect(results.every(r => !r.stalled), JSON.stringify(results)).toBe(true)
+      }
+    }, 90_000)
+
+    it('advances reliably across initial segmented MSE seeks using play(video) without extra seeking events', async () => {
+      const trials = [
+        ...Array.from({ length: 12 }, () => ({ offset: 0.4 })),
+        ...Array.from({ length: 6 }, () => ({ offset: 0.267 })),
+      ]
+      const results = await withPage(async (page, module) =>
+        runSegmentedMseCheck(page, await module(), { trials, usePonyfillPlay: true }))
+      expect(results).toHaveLength(18)
+      expect(results.filter(r => r.stalled), JSON.stringify(results.filter(r => r.stalled))).toEqual([])
+      expect(results.every(r => r.postResolveSeekings === 0)).toBe(true)
+    }, 90_000)
+
+    it.skipIf(engine !== 'WebKit')('advances reliably on ManagedMediaSource with play(video)', async () => {
+      const trials = Array.from({ length: 8 }, () => ({ offset: 0.4, managed: true }))
+      const results = await withPage(async (page, module) =>
+        runSegmentedMseCheck(page, await module(), { trials, usePonyfillPlay: true }))
+      expect(results).toHaveLength(8)
+      expect(results.filter(r => r.stalled), JSON.stringify(results.filter(r => r.stalled))).toEqual([])
+      expect(results.every(r => r.postResolveSeekings === 0)).toBe(true)
+    }, 60_000)
+
+    it('respects intentional pause, seek, and abort in real engines', async () => {
+      const seen = await withPage(async (page, module) => page.evaluate(async (mod) => {
+        const res = await fetch('/av-segments.json')
+        const { mime, segs: segsB64 } = await res.json() as { mime: string, segs: string[] }
+        const segs = segsB64.map((b64) => {
+          const bin = atob(b64)
+          const u8 = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i)
+          return u8
+        })
+        const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+        const waitUpdateEnd = (sb: SourceBuffer) => new Promise<void>((resolve, reject) => {
+          const cleanup = () => { sb.removeEventListener('updateend', onEnd); sb.removeEventListener('error', onErr) }
+          const onEnd = () => { cleanup(); resolve() }
+          const onErr = () => { cleanup(); reject(new Error('SourceBuffer error')) }
+          sb.addEventListener('updateend', onEnd)
+          sb.addEventListener('error', onErr)
+        })
+
+        const startVideo = async () => {
+          const video = document.createElement('video')
+          video.playsInline = true
+          video.muted = true
+          video.style.width = '120px'
+          video.style.height = '80px'
+          document.body.appendChild(video)
+          const ms = new mod.MediaSource()
+          const url = URL.createObjectURL(ms)
+          const opened = new Promise<void>(r => ms.addEventListener('sourceopen', () => r(), { once: true }))
+          video.src = url
+          await opened
+          const sb = ms.addSourceBuffer(mime)
+          for (let i = 0; i < 2; i++) {
+            const u = waitUpdateEnd(sb)
+            sb.appendBuffer(segs[i]!)
+            await u
+          }
+          const restP = (async () => {
+            for (let i = 2; i < segs.length; i++) {
+              if (ms.readyState !== 'open') break
+              const u = waitUpdateEnd(sb)
+              sb.appendBuffer(segs[i]!)
+              await u
+            }
+            if (ms.readyState === 'open') ms.endOfStream()
+          })()
+          const playP = mod.play(video)
+          video.currentTime = 0.4
+          await playP
+          return { video, url, restP }
+        }
+
+        const outcomes: {
+          pause: boolean[]
+          seek: boolean[]
+          abort: boolean[]
+          seekDetails: Array<{ ct: number, paused: boolean, seeking: boolean, rc: number }>
+        } = { pause: [], seek: [], abort: [], seekDetails: [] }
+
+        for (let i = 0; i < 3; i++) {
+          const { video, url, restP } = await startVideo()
+          let seekings = 0
+          let rateChanges = 0
+          video.addEventListener('seeking', () => { seekings++ })
+          video.addEventListener('ratechange', () => { rateChanges++ })
+          await sleep(50)
+          seekings = 0
+          rateChanges = 0
+          video.pause()
+          await sleep(400)
+          outcomes.pause.push(video.paused && seekings === 0 && rateChanges === 0)
+          await restP
+          video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); video.remove()
+        }
+
+        for (let i = 0; i < 3; i++) {
+          const { video, url, restP } = await startVideo()
+          let rateChanges = 0
+          await sleep(50)
+          video.addEventListener('ratechange', () => { rateChanges++ })
+          video.currentTime = 5.0
+          await sleep(900)
+          outcomes.seekDetails.push({
+            ct: Number(video.currentTime.toFixed(4)),
+            paused: video.paused,
+            seeking: video.seeking,
+            rc: rateChanges,
+          })
+          outcomes.seek.push(!video.paused && !video.seeking && video.currentTime > 5.15 && rateChanges === 0)
+          await restP
+          video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); video.remove()
+        }
+
+        for (let i = 0; i < 3; i++) {
+          const { video, url, restP } = await startVideo()
+          let rateChanges = 0
+          await sleep(50)
+          video.addEventListener('ratechange', () => { rateChanges++ })
+          video.pause()
+          video.removeAttribute('src')
+          video.load()
+          URL.revokeObjectURL(url)
+          await sleep(400)
+          outcomes.abort.push(video.error === null && rateChanges === 0)
+          await restP
+          video.remove()
+        }
+
+        return outcomes
+      }, await module()))
+      expect(seen.pause, JSON.stringify(seen)).toEqual([true, true, true])
+      expect(seen.seek, JSON.stringify(seen.seekDetails)).toEqual([true, true, true])
+      expect(seen.abort, JSON.stringify(seen)).toEqual([true, true, true])
     }, 60_000)
   })
 }
