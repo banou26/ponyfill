@@ -24,8 +24,8 @@
  * 752 bytes against 1.78 GB. Not rounding and not lag, and not universal either: another machine
  * reported the same data correctly, so the figure can neither be trusted nor discarded.
  *
- * So `estimate()` WALKS the origin's file system and reports whichever answer is larger. Larger is
- * the safe direction on purpose. Over-reporting makes a caller reclaim cache slightly early, which
+ * So `estimate()` WALKS the origin's file system, from time to time (see `missed`), and adds what the
+ * browser left out, so the answer is the larger of the two. Larger is the safe direction on purpose. Over-reporting makes a caller reclaim cache slightly early, which
  * is what cache is for; under-reporting makes it decide there is room forever, and what happens then
  * is not a full disk, it is a write failing with `QuotaExceededError` at some unrelated moment.
  *
@@ -148,22 +148,28 @@ const walkBytes = async (directory: WalkableDirectory): Promise<number | null> =
 }
 
 /**
- * The usage to report, given what the platform said and what the walk found.
+ * How many bytes the last walk found that the browser had not counted, and when the next walk is due.
  *
- * The walk can only ever RAISE the answer: a browser over-reporting has never been observed, while
- * one under-reporting by six orders of magnitude has.
+ * A walk costs about 0.15 ms of processor time a file (Chrome 158, 2026-12-22) and callers poll: ripple
+ * with 5,000 files spent a tenth of a core on it. So what it found stands for 100 times as long as it
+ * took, which is at most 1% of a core, and an origin with few files is still walked at every call.
+ *
+ * Kept as the DIFFERENCE, never as the total: what is written or deleted before the next walk then shows
+ * at once wherever the browser counts it. It is never negative, since a browser over-reporting has never
+ * been observed, while one under-reporting by six orders of magnitude has.
  */
-const reconcile = (estimate: StorageEstimate, walked: number | null): number | undefined => {
-  const reported = estimate.usage
-  if (walked === null || !Number.isFinite(walked) || walked < 0) return reported
-  if (reported === undefined) return walked
-  const fileSystem = estimate.usageDetails?.fileSystem
-  if (typeof fileSystem === 'number') {
-    // everything counted that is NOT the file system, which the browser counts correctly
-    const other = Math.max(0, reported - fileSystem)
-    return Math.max(reported, walked + other)
-  }
-  return Math.max(reported, walked)
+let missed: number | undefined
+let walkAgainAt = 0
+
+const walkWhenDue = async (native: StorageManager): Promise<number | null> => {
+  const started = performance.now()
+  if (!native.getDirectory || started < walkAgainAt) return null
+  const walked = await native.getDirectory()
+    .then((directory) => walkBytes(directory as unknown as WalkableDirectory))
+    .catch(() => null)
+  const now = performance.now()
+  walkAgainAt = now + 100 * (now - started)
+  return walked !== null && Number.isFinite(walked) && walked >= 0 ? walked : null
 }
 
 /**
@@ -257,16 +263,13 @@ export const storage = {
   estimate: async (): Promise<StorageEstimate> => {
     const native = globalThis.navigator?.storage
     if (!native?.estimate) return {}
-    const estimate = (await native.estimate()) as StorageEstimate
-    const [walked, persistent] = await Promise.all([
-      native.getDirectory
-        ? native.getDirectory()
-          .then((directory) => walkBytes(directory as unknown as WalkableDirectory))
-          .catch(() => null)
-        : null,
-      persistence(native),
-    ])
-    const usage = reconcile(estimate, walked)
+    const walked = await walkWhenDue(native)
+    // read after the walk, so that bytes written while it ran are not taken for bytes the browser missed
+    const [estimate, persistent] = await Promise.all([native.estimate() as Promise<StorageEstimate>, persistence(native)])
+    const reported = estimate.usage ?? 0
+    // where the browser tells the file system apart, that is the part to compare; the rest it counts correctly
+    if (walked !== null) missed = Math.max(0, walked - Math.min(estimate.usageDetails?.fileSystem ?? reported, reported))
+    const usage = missed === undefined ? estimate.usage : reported + missed
     return { ...estimate, usage, quota: ceiling(estimate.quota, usage, persistent) }
   },
 

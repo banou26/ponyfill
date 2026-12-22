@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import * as pkg from '../src/index'
 
@@ -277,7 +277,7 @@ describe('quota is a ceiling, so it does not rise as the origin fills', () => {
     expect((await storage.estimate()).usage, 'a shallow tree is counted whole').toBe(1_003)
     stub({ estimate: async () => ({ usage: 0 }), getDirectory: async () => deep(40) })
     // nine levels of one byte each, and the 1000 at the bottom is never reached
-    expect((await storage.estimate()).usage).toBe(9)
+    expect((await (await fresh()).estimate()).usage).toBe(9)
   })
 
   it('stops counting past twenty thousand entries', async () => {
@@ -377,5 +377,98 @@ describe('persist reports the state it leaves behind', () => {
     })
     expect(await storage.persist()).toBe(false)
     expect((await storage.estimate()).quota).toBe(10_737_418_240)
+  })
+})
+
+/**
+ * A walk costs about 0.15 ms a file, and ripple asks every 10 seconds. What must not change with fewer walks: the start of
+ * a first download on a browser that misreports, and a deletion, which people watch the figure for.
+ */
+describe('how often the file system is walked', () => {
+  const origin = (counts: boolean) => {
+    const now = { files: 0, size: 1_000, walks: 0 }
+    const real = () => now.files * now.size
+    stub({
+      estimate: async () => {
+        const fileSystem = counts ? real() : Math.min(real(), 752)
+        return { usage: fileSystem + 5, quota: 1e12, usageDetails: { fileSystem } }
+      },
+      getDirectory: async () => {
+        now.walks++
+        return {
+          async * values() {
+            for (let i = 0; i < now.files; i++) {
+              // what a file costs in a browser, near enough
+              await new Promise((resolve) => setTimeout(resolve, 1))
+              yield file(now.size)
+            }
+          },
+        }
+      },
+    })
+    return { now, real }
+  }
+  const asked = async (storage: Awaited<ReturnType<typeof fresh>>) => {
+    const answer = storage.estimate()
+    await vi.advanceTimersByTimeAsync(3_000)
+    return (await answer).usage
+  }
+  const poll = async (storage: Awaited<ReturnType<typeof fresh>>, times: number) => {
+    for (let i = 0; i < times; i++) {
+      await asked(storage)
+      await vi.advanceTimersByTimeAsync(7_000)
+    }
+  }
+
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('thousands of files cost at most a hundredth of the time', async () => {
+    const storage = await fresh()
+    const { now, real } = origin(true)
+    now.files = 200
+    await poll(storage, 20)
+    // two hundred seconds of asking every ten, and a walk of a fifth of a second
+    expect(now.walks).toBeGreaterThan(1)
+    expect(now.walks).toBeLessThanOrEqual(10)
+    expect(await asked(storage)).toBe(real() + 5)
+  }, 30_000)
+
+  it('a few files are walked every time, so a first download is seen on a browser that does not count it', async () => {
+    const storage = await fresh()
+    const { now, real } = origin(false)
+    expect(await asked(storage)).toBe(5)
+    for (const files of [1, 3, 10, 40]) {
+      await vi.advanceTimersByTimeAsync(7_000)
+      Object.assign(now, { files, size: 1e9 })
+      expect(await asked(storage)).toBe(real() + 5)
+    }
+    expect(now.walks).toBe(5)
+  })
+
+  it('between two walks, what is written or deleted shows at once', async () => {
+    const storage = await fresh()
+    const { now, real } = origin(true)
+    now.files = 200
+    await asked(storage)
+    for (const files of [250, 10]) {
+      now.files = files
+      expect(await asked(storage)).toBe(real() + 5)
+    }
+    expect(now.walks).toBe(1)
+  })
+
+  it('what is written while it walks is not taken for bytes the browser missed', async () => {
+    const storage = await fresh()
+    const { now, real } = origin(true)
+    now.files = 200
+    const answer = storage.estimate()
+    await vi.advanceTimersByTimeAsync(100)
+    now.files = 300
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect((await answer).usage).toBe(real() + 5)
+    // taken for missed, they would be counted twice from now on
+    expect(await asked(storage)).toBe(real() + 5)
+    expect(now.walks).toBe(1)
   })
 })

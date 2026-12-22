@@ -38,7 +38,8 @@ verified 1,783,407,077 bytes reported `usage: 1,813,502` with `usageDetails.file
 bytes against 1.78 GB. Anything sizing a write from that decides everything fits, then fails with
 `QuotaExceededError` at the real limit. `storage.estimate()` walks the origin and reports the larger
 of the two, keeping the parts the browser counts correctly (IndexedDB, caches) rather than replacing
-them.
+them. With thousands of files a walk takes a second or so, so what it found stands for 100 times as long
+as it took: asking often costs at most 1% of a core, and few files are walked every time.
 
 **`quota` means a different thing on each engine.** Measured 2026-09-03, one machine with 2.7 TiB
 free, one origin, three 512 MiB sparse writes per engine, same page and same code:
