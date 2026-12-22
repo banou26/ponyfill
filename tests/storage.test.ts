@@ -458,6 +458,19 @@ describe('how often the file system is walked', () => {
     expect(now.walks).toBe(1)
   })
 
+  it('what is deleted while it walks is not taken for bytes the browser missed', async () => {
+    const storage = await fresh()
+    const { now, real } = origin(true)
+    now.files = 200
+    const answer = storage.estimate()
+    // half of them are counted by then, and gone before the browser is asked
+    await vi.advanceTimersByTimeAsync(100)
+    now.files = 0
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect((await answer).usage).toBe(real() + 5)
+    expect(await asked(storage)).toBe(real() + 5)
+  })
+
   it('what is written while it walks is not taken for bytes the browser missed', async () => {
     const storage = await fresh()
     const { now, real } = origin(true)

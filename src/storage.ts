@@ -161,15 +161,20 @@ const walkBytes = async (directory: WalkableDirectory): Promise<number | null> =
 let missed: number | undefined
 let walkAgainAt = 0
 
-const walkWhenDue = async (native: StorageManager): Promise<number | null> => {
+/** The part of the browser's figure to compare a walk with: the file system, where it is told apart. It counts the rest correctly. */
+const counted = ({ usage = 0, usageDetails }: StorageEstimate) => Math.min(usageDetails?.fileSystem ?? usage, usage)
+
+/** What a walk found, and what the browser had counted when it began. Null when none was due, or none could be done. */
+const walkWhenDue = async (native: StorageManager): Promise<{ walked: number, before: number } | null> => {
   const started = performance.now()
   if (!native.getDirectory || started < walkAgainAt) return null
+  const before = counted(await native.estimate())
   const walked = await native.getDirectory()
     .then((directory) => walkBytes(directory as unknown as WalkableDirectory))
     .catch(() => null)
   const now = performance.now()
   walkAgainAt = now + 100 * (now - started)
-  return walked !== null && Number.isFinite(walked) && walked >= 0 ? walked : null
+  return walked !== null && Number.isFinite(walked) && walked >= 0 ? { walked, before } : null
 }
 
 /**
@@ -263,13 +268,12 @@ export const storage = {
   estimate: async (): Promise<StorageEstimate> => {
     const native = globalThis.navigator?.storage
     if (!native?.estimate) return {}
-    const walked = await walkWhenDue(native)
-    // read after the walk, so that bytes written while it ran are not taken for bytes the browser missed
+    const walk = await walkWhenDue(native)
     const [estimate, persistent] = await Promise.all([native.estimate() as Promise<StorageEstimate>, persistence(native)])
-    const reported = estimate.usage ?? 0
-    // where the browser tells the file system apart, that is the part to compare; the rest it counts correctly
-    if (walked !== null) missed = Math.max(0, walked - Math.min(estimate.usageDetails?.fileSystem ?? reported, reported))
-    const usage = missed === undefined ? estimate.usage : reported + missed
+    // Compared with both sides of the walk: what was written while it ran is only in the later figure, what was deleted only
+    // in the earlier one, and neither is something the browser missed.
+    if (walk) missed = Math.max(0, walk.walked - Math.max(walk.before, counted(estimate)))
+    const usage = missed === undefined ? estimate.usage : (estimate.usage ?? 0) + missed
     return { ...estimate, usage, quota: ceiling(estimate.quota, usage, persistent) }
   },
 
