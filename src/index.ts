@@ -52,6 +52,7 @@ export { permissions } from './permissions'
 export { showDirectoryPicker, showOpenFilePicker, showSaveFilePicker } from './file-system'
 export { RTCPeerConnection } from './webrtc'
 export { MediaSource } from './media-source'
+export { AbortSignal } from './abort-signal'
 
 export type { StorageEstimate } from './storage'
 export type { PermissionStatus } from './permissions'

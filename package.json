@@ -60,6 +60,11 @@
       "types": "./build/video-rvfc.d.ts",
       "import": "./build/video-rvfc.js",
       "require": "./build/video-rvfc.cjs"
+    },
+    "./abort-signal": {
+      "types": "./build/abort-signal.d.ts",
+      "import": "./build/abort-signal.js",
+      "require": "./build/abort-signal.cjs"
     }
   },
   "scripts": {

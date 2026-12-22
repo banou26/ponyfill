@@ -614,6 +614,29 @@ Firefox counts the pictures it has shown, and that count names it. In Chromium t
 time through a `VideoFrame`, so a video from another origin without CORS stays as it is there. Its other
 metadata is that of the last report.
 
+### `AbortSignal`
+
+**In Safari a joined signal can miss a running download.** Measured 2026-12-23 with Chromium 145, Firefox 146,
+WebKit 26.0 and the WebKit of Safari 27.2, in a page and in a worker: a `fetch()` whose body still runs, started
+by a function that has handed the response on.
+
+| the signal | Chromium | Firefox | WebKit |
+| --- | --- | --- | --- |
+| a controller's own, or `AbortSignal.timeout()` | stops it | stops it | stops it |
+| `AbortSignal.any([cancel, AbortSignal.timeout(20_000)])` | stops it | stops it | goes on, and neither the cancel nor the deadline arrives |
+
+WebKit collects the joined signal, because it does not count a fetch as something that still needs it.
+
+```ts
+import { AbortSignal } from '@banou/ponyfill'
+
+const response = await fetch(url, { signal: AbortSignal.any([cancel, AbortSignal.timeout(20_000)]) })
+```
+
+**In WebKit `any()` adds a listener that does nothing,** which keeps the signal for as long as one of its
+sources can abort. So a signal joined with one that lives as long as the page stays that long too, unless a
+timeout is among them. Everything else is the platform's own class, `instanceof` included.
+
 ## Adding to it
 
 If you hit something that behaves differently between engines, or differently from its own
