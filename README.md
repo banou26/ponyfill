@@ -557,6 +557,38 @@ active element fullscreen first, then WebKit video presentation or displaying fu
 an untracked `fallbackElement` inside a shadow root) before calling `doc.exitFullscreen()`, which would
 otherwise reject when `document.fullscreenElement` is `null`.
 
+### `requestVideoFrameCallback`
+
+`HTMLVideoElement.requestVideoFrameCallback()`, taking the video as its first argument, from
+`@banou/ponyfill/video-rvfc` only, which also reports the picture a pause leaves on screen.
+`cancelVideoFrameCallback(video, handle)` comes with it.
+
+```ts
+import { requestVideoFrameCallback } from '@banou/ponyfill/video-rvfc'
+
+requestVideoFrameCallback(video, (now, { mediaTime }) => { /* ... */ })
+```
+
+Measured 2026-12-23 on macOS, headless and muted (Playwright's Firefox 153, Chromium 151 and WebKit
+26.5), with a film whose pictures show their own number. How many pictures the last callback was
+behind the one on screen after a pause:
+
+| | Firefox | Chromium | WebKit |
+| --- | --- | --- | --- |
+| paused | 1, in 6 of 8 pauses | never | never |
+| paused after the page was busy for 120 ms | 3 or 4, in all 8 | never | never |
+| the callback asked for at the pause, 0.3 s after the last | 7 or 8, in all 6 | 6 or 7, in all 6 | 6 or 7, in all 6 |
+| with the ponyfill | never | never | only the row above, as before |
+
+The specification calls a waiting callback whenever a picture was shown since the last call, whether the
+video still plays or not. A step to the next picture counts on that: from one picture too early it goes to
+the one already on screen.
+
+**On `pause` the waiting callbacks get the picture on screen, when it was not the last one reported.**
+Firefox counts the pictures it has shown, and that count names it. In Chromium the picture says its own
+time through a `VideoFrame`, so a video from another origin without CORS stays as it is there. Its other
+metadata is that of the last report.
+
 ## Adding to it
 
 If you hit something that behaves differently between engines, or differently from its own
