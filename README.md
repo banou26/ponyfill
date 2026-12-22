@@ -145,6 +145,31 @@ user agent sniffing: it is the same operation an IndexedDB `put` performs. Found
 ripple, where posting the wrapper published a torrent that then never reached one per cent, with
 nothing reporting a fault.
 
+### `getAsFileSystemHandle`
+
+`DataTransferItem.getAsFileSystemHandle()`, taking the item as its first argument, from
+`@banou/ponyfill/file-system` only, so a file or folder dropped on a page is a handle in every
+browser.
+
+```ts
+import { getAsFileSystemHandle } from '@banou/ponyfill/file-system'
+
+zone.addEventListener('drop', async (event) => {
+  event.preventDefault()
+  const handles = await Promise.all([...event.dataTransfer.items].map(getAsFileSystemHandle))
+})
+```
+
+Measured 2026-12-23 (Playwright's Chromium 151, Firefox 153 and WebKit 26.5): only Chromium has it.
+All three have the older `webkitGetAsEntry()`, which can list a dropped folder.
+
+**The platform's handle comes back untouched where there is one.** Anywhere else the item is wrapped
+like a pick where there is no picker: the handle reads the same, and it can be neither written nor
+stored. The names in a folder are read before the promise resolves, and a folder further down that
+cannot be read is empty. Dragged text answers `null`, as on the platform.
+
+As with the platform's, ask for every item during the `drop` event, before the first `await`.
+
 ### `write`
 
 `FileSystemSyncAccessHandle.write()`, taking the handle as its first argument, from

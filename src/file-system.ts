@@ -198,7 +198,7 @@ const pickThroughInput = (setup: (input: HTMLInputElement) => void): Promise<Fil
  * for the same name answer the same object, which is what the platform's own handles do and what
  * anything holding a set of them expects.
  */
-type FileNode = { kind: 'file', name: string, file: File }
+type FileNode = { kind: 'file', name: string, read: () => Promise<File> }
 type DirectoryNode = { kind: 'directory', name: string, children: Map<string, Node> }
 type Node = FileNode | DirectoryNode
 
@@ -227,7 +227,7 @@ const fileHandleFor = (node: FileNode): FileSystemFileHandle => {
     kind: 'file' as const,
     name: node.name,
     /**
-     * The same `File` every time, where the platform hands back a fresh one.
+     * For a pick the same `File` every time, where the platform hands back a fresh one.
      *
      * A `File` from an input is a snapshot taken when it was picked. It cannot be re-read from disk,
      * so `lastModified` never moves and a staleness check across it can never fire. What it does do
@@ -235,7 +235,7 @@ const fileHandleFor = (node: FileNode): FileSystemFileHandle => {
      * to produce a mixture of two versions; it just reports it as a failed read rather than a
      * changed file.
      */
-    getFile: async (): Promise<File> => node.file,
+    getFile: node.read,
     createWritable: async (): Promise<never> => { throw refuse(NO_WRITE) },
     isSameEntry: async (other: unknown): Promise<boolean> => other === handles.get(node),
   }
@@ -338,7 +338,7 @@ const treeFrom = (files: File[]): DirectoryNode => {
       level = directory.children
     }
     const leaf = path[path.length - 1]!
-    level.set(leaf, { kind: 'file', name: leaf, file })
+    level.set(leaf, { kind: 'file', name: leaf, read: async () => file })
   }
   return root
 }
@@ -372,7 +372,7 @@ export const showOpenFilePicker: OpenFilePicker = async (options = {}) => {
     input.multiple = options.multiple === true
     if (accept) input.accept = accept
   })
-  return files.map((file) => handleFor({ kind: 'file', name: file.name, file }) as FileSystemFileHandle)
+  return files.map((file) => handleFor({ kind: 'file', name: file.name, read: async () => file }) as FileSystemFileHandle)
 }
 
 /**
@@ -392,6 +392,66 @@ export const showDirectoryPicker: DirectoryPicker = async (options = {}) => {
     input.multiple = true
   })
   return handleFor(treeFrom(files)) as FileSystemDirectoryHandle
+}
+
+/** A dropped entry with everything below it, by name. A file is only opened when it is asked for. */
+const nodeFrom = async (entry: FileSystemEntry): Promise<Node> => {
+  const { name } = entry
+  if (entry.isFile) return { kind: 'file', name, read: () => new Promise((done, fail) => (entry as FileSystemFileEntry).file(done, fail)) }
+  const children = new Map<string, Node>()
+  const reader = (entry as FileSystemDirectoryEntry).createReader()
+  while (true) {
+    // Chromium hands over 100 at a time, and none once it is through
+    const entries = await new Promise<FileSystemEntry[]>((done, fail) => reader.readEntries(done, fail))
+    if (!entries.length) return { kind: 'directory', name, children }
+    const nodes = await Promise.all(entries.map((child) =>
+      // one that cannot be read does not take the rest of the drop with it
+      nodeFrom(child).catch((): Node => ({ kind: 'directory', name: child.name, children: new Map() }))))
+    for (const node of nodes) children.set(node.name, node)
+  }
+}
+
+/**
+ * Same as `item.getAsFileSystemHandle()` on a `DataTransferItem`, with the item as the first
+ * argument, answering a handle on every engine. From `@banou/ponyfill/file-system` only.
+ *
+ *     import { getAsFileSystemHandle } from '@banou/ponyfill/file-system'
+ *     zone.ondrop = async (event) => {
+ *       const handles = await Promise.all([...event.dataTransfer.items].map(getAsFileSystemHandle))
+ *     }
+ *
+ * As with the platform's, every item has to be asked during the `drop` event, before anything is
+ * awaited: the list is empty afterwards.
+ *
+ * ## What was measured, on what, and when
+ *
+ * 2026-12-23, macOS, headless, Playwright's Chromium 151, Firefox 153 and WebKit 26.5:
+ *
+ * | | Chromium | Firefox | WebKit |
+ * | --- | --- | --- | --- |
+ * | `DataTransferItem.getAsFileSystemHandle` | present | ABSENT | ABSENT |
+ * | `DataTransferItem.webkitGetAsEntry` | present | present | present |
+ * | a `File` a script put on the transfer, which is on no disk | no handle | an entry | an entry whose `file()` fails |
+ *
+ * ## The pick
+ *
+ * The platform's handle wherever it gives one, untouched. Any other file or folder is wrapped like a
+ * pick where there is no picker: it reads the same, and can be neither written nor stored. The names
+ * in a folder are read before the promise resolves, a file when it is asked for. A folder further
+ * down that cannot be read is empty, where the platform's handle rejects once it is listed. `null`
+ * for what is neither, such as dragged text.
+ */
+export const getAsFileSystemHandle = async (item: DataTransferItem): Promise<FileSystemHandle | null> => {
+  const native = (item as { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> }).getAsFileSystemHandle?.()
+  const entry = item.webkitGetAsEntry()
+  const file = item.getAsFile()
+  try {
+    const handle = await native
+    if (handle) return handle
+  } catch {}
+  // only for a folder: WebKit has an entry for a file a script dropped, and no file behind it
+  if (entry?.isDirectory) return handleFor(await nodeFrom(entry))
+  return file && handleFor({ kind: 'file', name: file.name, read: async () => file })
 }
 
 /**

@@ -1,9 +1,16 @@
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import type { Browser, JSHandle } from 'playwright-core'
 
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
+import { build } from 'vite-plus'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
-import { createSyncAccessHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, write } from '../src/file-system'
+import * as Root from '../src/index'
+import { createSyncAccessHandle, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, write } from '../src/file-system'
+import { engines } from './engines'
 
 /**
  * The pickers, driven without a browser.
@@ -441,3 +448,104 @@ describe('createSyncAccessHandle', () => {
     expect(file.asked).toEqual([{ mode: 'read-only' }])
   })
 })
+
+it('exports getAsFileSystemHandle from its own entry only', () => {
+  expect('getAsFileSystemHandle' in Root).toBe(false)
+})
+
+type Dropped = { getAsFileSystemHandle: typeof getAsFileSystemHandle }
+
+for (const [engine, launch] of engines) {
+  describe.skipIf(!launch)(`getAsFileSystemHandle in ${engine}`, () => {
+    let browser: Browser
+    let code: string
+    let folder: string
+
+    beforeAll(async () => {
+      const outputs = await build({ root: join(import.meta.dirname, '..'), logLevel: 'silent', build: { write: false } })
+      const files = [outputs].flat().flatMap(output => 'output' in output ? output.output : [])
+      const file = files.find(({ fileName }) => fileName === 'file-system.js')
+      if (file?.type !== 'chunk') throw new Error('the build made no file-system.js')
+      code = file.code
+      browser = await launch!()
+      folder = join(mkdtempSync(join(tmpdir(), 'drop-')), 'Show')
+      mkdirSync(join(folder, 'Season 1', 'Subs'), { recursive: true })
+      mkdirSync(join(folder, 'Locked'))
+      // more than one hand over holds
+      for (let n = 1; n <= 230; n++) writeFileSync(join(folder, 'Season 1', `Episode ${n}.mkv`), `film ${n}`)
+      writeFileSync(join(folder, 'Season 1', 'Subs', 'Episode 1.srt'), 'subtitles')
+      writeFileSync(join(folder, 'Locked', 'secret.txt'), 'x')
+      chmodSync(join(folder, 'Locked'), 0)
+    }, 60_000)
+
+    afterAll(async () => {
+      await browser?.close()
+      if (!folder) return
+      chmodSync(join(folder, 'Locked'), 0o700)
+      rmSync(join(folder, '..'), { recursive: true })
+    })
+
+    /** What the page makes of a drop, once it had the module and `prepare` had its say. */
+    const drop = async <T>(run: (page: Awaited<ReturnType<Browser['newPage']>>, module: JSHandle<Dropped>) => Promise<T>) => {
+      const page = await browser.newPage()
+      try {
+        await page.route('https://rig.test/**', route => new URL(route.request().url()).pathname === '/file-system.js'
+          ? route.fulfill({ contentType: 'text/javascript', body: code })
+          : route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="height:400px">' }))
+        await page.goto('https://rig.test/')
+        return await run(page, await page.evaluateHandle('import(\'/file-system.js\')') as JSHandle<Dropped>)
+      } finally {
+        await page.close()
+      }
+    }
+
+    it('answers a file a script dropped, and null for text', async () => {
+      const seen = await drop((page, module) => page.evaluate(async ({ getAsFileSystemHandle: handleOf }) => {
+        const transfer = new DataTransfer()
+        transfer.items.add(new File(['content'], 'note.txt'))
+        transfer.items.add('dragged text', 'text/plain')
+        const [file, text] = await Promise.all(Array.from(transfer.items).map(handleOf))
+        return { kind: file!.kind, name: file!.name, content: await (await (file as FileSystemFileHandle).getFile()).text(), text }
+      }, module))
+      expect(seen).toEqual({ kind: 'file', name: 'note.txt', content: 'content', text: null })
+    }, 60_000)
+
+    it.skipIf(engine !== 'Chromium')('reads a dropped folder like the platform, without the platform\'s own call', async () => {
+      const listing = (own: boolean) => drop(async (page, module) => {
+        await page.evaluate(([{ getAsFileSystemHandle: handleOf }, own]) => {
+          if (!own) delete (DataTransferItem.prototype as { getAsFileSystemHandle?: unknown }).getAsFileSystemHandle
+          document.addEventListener('dragover', event => event.preventDefault())
+          const list = async (folder: FileSystemDirectoryHandle, path = ''): Promise<string[]> => {
+            const found: string[] = []
+            try {
+              for await (const child of (folder as FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> }).values()) {
+                if (child.kind === 'directory') found.push(`${path}${child.name}/`, ...await list(child as FileSystemDirectoryHandle, `${path}${child.name}/`))
+                else found.push(`${path}${child.name}: ${await (await (child as FileSystemFileHandle).getFile()).text()}`)
+              }
+            } catch (error) {
+              found.push(`${path} ${(error as Error).name}`)
+            }
+            return found.sort()
+          }
+          ;(window as { dropped?: unknown }).dropped = new Promise(done => document.addEventListener('drop', async event => {
+            event.preventDefault()
+            const [folder] = await Promise.all(Array.from(event.dataTransfer!.items).map(handleOf))
+            done({ native: folder instanceof FileSystemDirectoryHandle, name: folder!.name, files: await list(folder as FileSystemDirectoryHandle) })
+          }))
+        }, [module, own] as const)
+        const client = await page.context().newCDPSession(page)
+        for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+          await client.send('Input.dispatchDragEvent', { type, x: 50, y: 50, data: { items: [], files: [folder], dragOperationsMask: 1 } })
+        }
+        return await page.evaluate(() => (window as { dropped?: unknown }).dropped) as { native: boolean, name: string, files: string[] }
+      })
+      const platform = await listing(true)
+      const wrapped = await listing(false)
+      expect(platform).toMatchObject({ native: true, name: 'Show' })
+      expect(platform.files.length, 'not enough files to need a second hand over').toBeGreaterThan(200)
+      expect(wrapped).toMatchObject({ native: false, name: 'Show' })
+      // the one difference: a folder that cannot be read is empty
+      expect(wrapped.files).toEqual(platform.files.filter(line => !line.startsWith('Locked/ ')))
+    }, 60_000)
+  })
+}
