@@ -279,7 +279,7 @@ const directoryHandleFor = (node: DirectoryNode): FileSystemDirectoryHandle => {
     /** The path from here down to a handle in this tree, or null where it is not in it. */
     resolve: async (descendant: unknown): Promise<string[] | null> => {
       const search = (from: DirectoryNode, path: string[]): string[] | null => {
-        for (const [name, entry] of ordered(from.children)) {
+        for (const [name, entry] of from.children) {
           if (handles.get(entry) === descendant) return [...path, name]
           if (entry.kind === 'directory') {
             const deeper = search(entry, [...path, name])

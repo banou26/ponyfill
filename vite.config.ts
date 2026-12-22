@@ -1,25 +1,6 @@
 import { defineConfig } from 'vite-plus'
-import { builtinModules } from 'module'
 
-import packageJson from './package.json'
-
-/**
- * Nothing is bundled that a consumer will resolve for itself.
- *
- * `dependencies` is read through a widened view because this package HAS none: TypeScript infers the
- * manifest's exact shape from the import, so `packageJson.dependencies` is not merely undefined, it
- * is a property that does not exist, and the `?? {}` cannot save an expression that fails to
- * compile. The widening keeps the fallback meaningful if one is ever added.
- */
-const manifest = packageJson as { dependencies?: Record<string, string> }
-
-const externalDeps = [
-  ...builtinModules,
-  ...builtinModules.map((m) => `node:${m}`),
-  ...Object.keys(manifest.dependencies ?? {}),
-]
-
-export default defineConfig((env) => ({
+export default defineConfig({
   fmt: { semi: false, singleQuote: true },
   lint: {
     jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
@@ -51,10 +32,8 @@ export default defineConfig((env) => ({
       formats: ['es', 'cjs'],
     },
     rollupOptions: {
-      external: (id) => externalDeps.some((dep) => id === dep || id.startsWith(dep + '/')),
+      // the docs ship once, in the .d.ts
+      output: { comments: { jsdoc: false } },
     },
   },
-  define: {
-    'process.env.NODE_ENV': JSON.stringify(env.mode),
-  },
-}))
+})
