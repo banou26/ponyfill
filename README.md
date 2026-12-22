@@ -637,6 +637,34 @@ const response = await fetch(url, { signal: AbortSignal.any([cancel, AbortSignal
 sources can abort. So a signal joined with one that lives as long as the page stays that long too, unless a
 timeout is among them. Everything else is the platform's own class, `instanceof` included.
 
+### `open`
+
+`window.open()`, whose window stays the opener's on a phone that has the opened website installed.
+
+```ts
+import { open } from '@banou/ponyfill'
+
+button.addEventListener('click', () => { const popup = open('https://site.test/sign-in', '_blank', 'popup') })
+```
+
+**Chrome on Android hands such a window to the installed app, and the opener loses it.** Measured 2026-12-23 with
+Chrome 133 on Android 16, real taps, a page that opens a window at an address of another website, itself or from a
+frame of that website:
+
+| the opened website on the phone | `window.open(url)` | this function |
+| --- | --- | --- |
+| not installed, or installed as Android 12 and newer leave it | stays in Chrome, messages go both ways | the same |
+| installed, and its links are let through | **the app gets the address and Chrome closes the window: `closed` is `true`, no message ever comes** | stays in Chrome, messages go both ways |
+| installed, and the caller runs inside the installed app | opens in that app, messages go both ways | the same |
+
+Links are let through once the person switches "Open supported links" on for the app, and on every phone up to
+Android 11, which has no such switch.
+
+**On Chromium on Android the window opens blank and is then sent to its address,** in the same press: Chrome hands no
+address to an app when a page behind sends another window to it. Every other browser gets the platform's own call,
+and so does a window opened with `noopener` or `noreferrer`, which has no opener to lose. What it costs: a blank page
+until the address answers.
+
 ## Adding to it
 
 If you hit something that behaves differently between engines, or differently from its own

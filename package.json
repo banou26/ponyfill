@@ -65,6 +65,11 @@
       "types": "./build/abort-signal.d.ts",
       "import": "./build/abort-signal.js",
       "require": "./build/abort-signal.cjs"
+    },
+    "./window": {
+      "types": "./build/window.d.ts",
+      "import": "./build/window.js",
+      "require": "./build/window.cjs"
     }
   },
   "scripts": {
