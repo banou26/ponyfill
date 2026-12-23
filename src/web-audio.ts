@@ -15,9 +15,10 @@
  * | its `muted` | silence | silence | ignored: full level |
  * | `navigator.vendor` | `Google Inc.` | empty | `Apple Computer, Inc.` |
  *
- * Read in WebKit's source and NOT measured, since no Safari runs here: Safari's MSE player
- * (`MediaPlayerPrivateMediaSourceAVFObjC`) has no audio source provider at all, so the graph gets
- * silence, and its file player applies `volume` to the tap but not `muted`.
+ * 2026-12-23, Safari in the iPhone 17 simulator (iOS 26.5): from a `<video>` fed by
+ * `ManagedMediaSource` the graph gets silence, since that player
+ * (`MediaPlayerPrivateMediaSourceAVFObjC`) has no audio source provider at all, and from one that
+ * plays a file the full level through `muted`.
  *
  * ## The pick
  *

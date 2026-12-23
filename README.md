@@ -107,6 +107,20 @@ Measured 2026-09-03 across Chromium 149, Firefox 151 and WebKit 26:
 | the same object with its methods on a prototype | clones, silently | clones, silently | clones, silently |
 | `<input webkitdirectory>` file order, same tree | `a`, `sub/b` | `sub/b`, `a` | `sub/b`, `a` |
 
+**An iPhone or iPad gets no list of kinds, whatever `types` says.** Measured 2026-12-23 with Safari in the
+iPhone 17 simulator (iOS 26.5), by the `accept` of the `<input>`:
+
+| `accept` | what a person can choose |
+| --- | --- |
+| `text/plain,.srt,.vtt,.ass,.ssa` | neither `.srt` nor `.ass` |
+| `.mkv,.mp4` | no `.mkv` |
+| `.srt` alone | everything |
+| none | everything |
+
+As soon as iOS knows one entry, it greys out every file whose kind it does not know, the listed ones too, and
+its picker cannot be switched to all files. A caller has to look at what it gets, as everywhere else. Several files
+chosen at once also arrive in no order at all there, neither by name nor by the taps (5 of 5 times).
+
 **Reading always works, and always answers handles.** Where the platform has a picker it is used and
 its handles come back untouched. Where it does not, an `<input type="file">` is opened and what comes
 back is wrapped in the same shape, so a caller has one call and one return type instead of a
@@ -324,8 +338,8 @@ muted:
 | its `volume` at 0.5, 0.25 and 0.1 | -6, -12 and -20 dB | the same | ignored |
 | its `muted` | silence | silence | ignored |
 
-Safari was not measured. Its MSE player has no audio source provider in WebKit's source, so the graph
-would get silence.
+Safari in the iPhone 17 simulator (iOS 26.5, 2026-12-23): the graph gets silence from a `<video>` fed by
+`ManagedMediaSource`, and the full level through `muted` from one that plays a file.
 
 **WebKit is refused with a `NotSupportedError`, before the element is touched**, because routing
 cannot be undone: Chromium and WebKit refuse a second source for one element, and Chromium stops a
@@ -489,11 +503,33 @@ Measured 2026-11-25 across Chrome 156, Firefox 157, and WebKit 26.5 in Playwrigh
 | `MediaSource.canConstructInDedicatedWorker` | `true` | absent | absent |
 | `URL.createObjectURL(source)` opens `sourceopen` | yes | yes | yes (HTTPS origin) |
 
-Documented by WebKit and not measured on real hardware here: iPhone iOS Safari 17.1+ omits
-`MediaSource` and exposes only `ManagedMediaSource`. Attaching a `ManagedMediaSource` on iOS Safari
-also requires `video.disableRemotePlayback = true` (or a secondary AirPlay `<source>`) before
-assigning the source, or `sourceopen` does not fire; `'streaming' in source` tells a media element
-caller when a `ManagedMediaSource` was constructed.
+Measured 2026-12-23 with Safari in the simulators of Xcode 26.6, which decode with the Mac's hardware and have
+no small memory:
+
+| | iPhone 17 (iOS 26.5) | iPad A16 (iPadOS 26.5) |
+| --- | --- | --- |
+| `MediaSource` | **absent** | present |
+| `ManagedMediaSource` | present | present |
+| in a dedicated worker | `ManagedMediaSource` with its `handle`, `canConstructInDedicatedWorker` `true` | not measured |
+
+`'streaming' in source` tells a caller that a `ManagedMediaSource` was constructed. What it does on the iPhone:
+
+- **Attaching needs `video.disableRemotePlayback = true`** (or a secondary AirPlay `<source>`) before the source is
+  assigned. Without it `sourceopen` never comes, by `src` as by `srcObject`, and there is no error.
+- The start: `sourceopen` with `streaming` already `true`, `startstreaming`, the first append, `durationchange`,
+  `loadedmetadata`, `updateend`. With every append `bufferedchange` comes before `updateend`. After the end one more
+  `startstreaming` can come.
+- `endstreaming` comes 30 to 32 s ahead of the playhead and `startstreaming` again at about 10 s. Appending on in
+  spite of it (12 Mb/s) went to 68 s and 103 MB, and then threw `QuotaExceededError`.
+- **It removes ranges behind the playhead by itself, and only `bufferedchange` tells, without an `updateend`:** 10.6 s
+  after the page was hidden, and on a memory warning while playing.
+- `isTypeSupported` in mp4 is `true` for avc1 with High and High 10, hvc1 with 8 and 10 bits, hev1, av01, dvh1.05,
+  mp4v.20.9, mp4a.40.2 and .5, fLaC, ac-3, ec-3 and alac, and `false` for vp09, opus, flac in small letters, mp3,
+  dtsc and every video/webm. `decodingInfo` says no to av01. **Both say yes to H.264 High 10, which then fails**
+  with `MediaError` 3, `Media failed to decode`.
+- **The turn in the head of a film is ignored** (the matrix in `tkhd`, as a phone held upright writes it). The same
+  film is 1280x720 through a `ManagedMediaSource` and 720x1280 from its own file. WebKit 26.5 on a Mac does the same
+  with `MediaSource`.
 
 Reads `globalThis.MediaSource ?? globalThis.ManagedMediaSource` dynamically on each call so test
 stubs and runtime codec filters still apply. Where neither global exists, `isTypeSupported()` returns
@@ -534,6 +570,15 @@ ahead. When the clock has not moved by 5 ms, a single `playbackRate = 0` then re
 pipeline without dispatching `seeking`. Pause, seek, abort, emptied, error, ended, or another
 `play(media)` cancels the check at once.
 
+Measured 2026-12-23 with Safari in the iPhone 17 simulator (iOS 26.5): the clock never froze there, with a jump
+right before `play()` or without one (0 of 24). And this is when a `play()` with sound may start, which stays with the
+caller:
+
+- An element that was loaded or played inside a tap may start on its own later: 9 s after it, with another film, and
+  moved within the page. One made outside a tap is refused with `NotAllowedError`.
+- After the `ended` of an element that may, a new element may as well, if its source, `load()` or `play()` comes
+  within 1 s (45 changes of film, no exception).
+
 ### `requestFullscreen`, `exitFullscreen`, `fullscreenEnabled`, `fullscreenElement`
 
 `Element.requestFullscreen()`, `Document.exitFullscreen()`, and state helpers, taking the target
@@ -566,11 +611,23 @@ container (`<video playsinline muted>`):
 | `video.webkitEnterFullscreen` / `webkitExitFullscreen` | absent | absent | present |
 | `video.webkitDisplayingFullscreen` / `webkitSupportsFullscreen` | absent | absent | `false` before metadata, `true` support after |
 
-Documented by WebKit and MDN `browser-compat-data`, not measured on real iPhone hardware here:
-iPhone iOS Safari leaves `document.fullscreenEnabled` and `document.webkitFullscreenEnabled` `false`
-and omits element fullscreen while allowing `<video>` native fullscreen via
-`webkitSetPresentationMode('fullscreen')` (where enabled) and `webkitEnterFullscreen()` /
-`webkitEnterFullScreen()`.
+Measured 2026-12-23 with Safari in the simulators of Xcode 26.6:
+
+| | iPhone 17 (iOS 26.5) | iPad A16 (iPadOS 26.5) |
+| --- | --- | --- |
+| `document.fullscreenEnabled`, `webkitFullscreenEnabled` | absent | `true` |
+| `Element.prototype.requestFullscreen` | absent | present |
+| `video.webkitEnterFullscreen` | present | not measured |
+| `document.pictureInPictureEnabled` | `false` (a real iPhone may differ) | `true` |
+
+- On the iPhone only the `<video>` is shown, without the page around it. The lines of a text track made with
+  `addTextTrack` come along, a CSS transform does not, and full screen ends when the element leaves the page.
+- `webkitSupportsFullscreen` is `false` there until the metadata has come. Entering and leaving:
+  `webkitpresentationmodechanged`, `webkitbeginfullscreen`, `webkitpresentationmodechanged`, `webkitendfullscreen`,
+  and then a `pause` of the browser's own.
+- On the iPad, Safari lays two buttons of its own over the page after a touch, at 20,32 and 80,32, each 60x47 px.
+- `requestPictureInPicture()` opens only inside the tap itself. After waiting for another video's `loadedmetadata` it
+  is a `NotAllowedError`.
 
 When `document.fullscreenEnabled || document.webkitFullscreenEnabled` is true, `requestFullscreen`
 calls `element.requestFullscreen` (or `webkitRequestFullscreen`) synchronously and falls back to the
@@ -664,6 +721,17 @@ Android 11, which has no such switch.
 address to an app when a page behind sends another window to it. Every other browser gets the platform's own call,
 and so does a window opened with `noopener` or `noreferrer`, which has no opener to lose. What it costs: a blank page
 until the address answers.
+
+## Measured, with nothing here to wrap it yet
+
+With Safari in the iPhone 17 simulator (iOS 26.5), 2026-12-23:
+
+- `video.volume = 0.3` reads 0.3 until the next task and 1 from then on, without a `volumechange`: only the phone's own
+  buttons set the volume. `muted` works. A check that reads the volume back at once takes it for one that can be set.
+- `navigator.locks.request()` in a `SharedWorker` that a frame of another site has started ends the whole page (5 of 5).
+  In a dedicated worker, or in a frame of the same site, it works.
+- An element that a script has focused matches `:focus-visible`, also when a finger came last.
+- In a private tab `navigator.storage.getDirectory()` rejects with an `UnknownError`, while IndexedDB opens.
 
 ## Adding to it
 

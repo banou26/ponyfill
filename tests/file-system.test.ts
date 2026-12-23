@@ -210,6 +210,17 @@ describe('showOpenFilePicker answers handles on every engine', () => {
     expect(made[0]!.accept.split(',').sort()).toEqual(['.bin', '.mkv', 'video/x-matroska'])
   })
 
+  it('leaves the types out on an iPhone or iPad, which greys out the files it has no kind for', async () => {
+    topLevel()
+    vi.stubGlobal('showOpenFilePicker', undefined)
+    const made = stubDocument((input) => { input.files = []; input.fire('change') })
+    for (const maxTouchPoints of [0, 5]) {
+      vi.stubGlobal('navigator', { vendor: 'Apple Computer, Inc.', maxTouchPoints })
+      await showOpenFilePicker({ types: [{ accept: { 'text/plain': ['.srt'] } }] })
+    }
+    expect(made.map(({ accept }) => accept)).toEqual(['text/plain,.srt', ''])
+  })
+
   it('refuses rather than hanging where there is no document to open one from', async () => {
     topLevel()
     vi.stubGlobal('showOpenFilePicker', undefined)

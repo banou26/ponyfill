@@ -63,11 +63,12 @@ class MediaSourcePonyfill {
  * | `video.srcObject = source` | throws `TypeError` | throws `TypeError` | opens `sourceopen` |
  * | `video.disableRemotePlayback` | `true` (`boolean`) | absent | absent |
  *
- * Documented by WebKit and not run here (no iOS device on this bench): iOS Safari 17.1+ on iPhone
- * omits `MediaSource` and exposes only `ManagedMediaSource`. Attaching a `ManagedMediaSource` on
- * iOS Safari also requires `video.disableRemotePlayback = true` (or a secondary AirPlay `<source>`)
- * before assigning the source, or `sourceopen` does not fire; that stays on the caller that owns
- * the media element, and `'streaming' in source` detects when a `ManagedMediaSource` was returned.
+ * 2026-12-23, Safari in the simulators of an iPhone 17 (iOS 26.5) and an iPad A16 (iPadOS 26.5): the
+ * iPhone has no `MediaSource` and only `ManagedMediaSource`, the iPad has both. Attaching a
+ * `ManagedMediaSource` also requires `video.disableRemotePlayback = true` (or a secondary AirPlay
+ * `<source>`) before assigning the source, or `sourceopen` does not fire and nothing says so; that
+ * stays on the caller that owns the media element, and `'streaming' in source` detects when a
+ * `ManagedMediaSource` was returned. How it behaves from then on is in the README.
  *
  * ## The pick
  *

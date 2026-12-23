@@ -17,12 +17,12 @@
  * | `video.webkitEnterFullscreen` / `webkitExitFullscreen` | absent | absent | present |
  * | `video.webkitDisplayingFullscreen` / `webkitSupportsFullscreen` | absent | absent | `false` before metadata, `true` support after |
  *
- * Documented by WebKit (`HTMLVideoElement.idl`, `HTMLVideoElement.cpp`) and MDN `browser-compat-data`,
- * not measured on real iPhone hardware here: iPhone iOS Safari leaves `document.fullscreenEnabled` and
- * `document.webkitFullscreenEnabled` `false` for non-video elements while supporting native video
- * fullscreen on `<video>` via `webkitSetPresentationMode('fullscreen')` (where enabled) and
- * `webkitEnterFullscreen()` / `webkitEnterFullScreen()`, and exiting via
- * `webkitSetPresentationMode('inline')` or `webkitExitFullscreen()` / `webkitExitFullScreen()`.
+ * 2026-12-23, Safari in the simulators of an iPhone 17 (iOS 26.5) and an iPad A16 (iPadOS 26.5): the
+ * iPad has element fullscreen. On the iPhone `document.fullscreenEnabled`,
+ * `document.webkitFullscreenEnabled` and `Element.requestFullscreen` are absent, and only a `<video>`
+ * goes, via `webkitSetPresentationMode('fullscreen')` (where enabled) and `webkitEnterFullscreen()` /
+ * `webkitEnterFullScreen()`, exiting via `webkitSetPresentationMode('inline')` or
+ * `webkitExitFullscreen()` / `webkitExitFullScreen()`.
  * Entering video fullscreen via those methods does not populate `document.fullscreenElement`, so
  * `document.exitFullscreen()` rejects instead of leaving fullscreen.
  *

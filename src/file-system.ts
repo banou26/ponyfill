@@ -138,8 +138,16 @@ const framedByAnotherOrigin = (): boolean => {
  * whole attribute, so listing both is strictly better than choosing. `*` patterns are dropped: they
  * are what `excludeAcceptAllOption: false` already means, and an `accept` of `*` filters nothing
  * while making the dialog claim it does.
+ *
+ * Nothing goes in on an iPhone or iPad. As soon as iOS knows one entry of the list, it greys out
+ * every file whose kind it does not know, the listed ones too, and its picker cannot be switched to
+ * all files (iOS 26.5, 2026-12-23: with `text/plain,.srt,.vtt,.ass` neither an .srt nor an .ass can
+ * be chosen).
  */
 const acceptFrom = (types?: FilePickerAcceptType[]): string => {
+  const { vendor, maxTouchPoints = 0 } = (globalThis.navigator ?? {}) as Partial<Navigator>
+  // a Mac has the same vendor and no touch points
+  if (vendor === 'Apple Computer, Inc.' && maxTouchPoints > 0) return ''
   const out = new Set<string>()
   for (const type of types ?? []) {
     for (const [mime, extensions] of Object.entries(type.accept ?? {})) {
