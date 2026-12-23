@@ -30,6 +30,7 @@ const fake = (firefox: boolean) => {
   let count = 0
   const video = Object.assign(new EventTarget(), {
     ...firefox ? { mozPresentedFrames: 0 } : {},
+    paused: true,
     getVideoPlaybackQuality: () => ({ totalVideoFrames: count }),
     requestVideoFrameCallback: (callback: VideoFrameRequestCallback) => { callbacks.set(++handles, callback); return handles },
     cancelVideoFrameCallback: (handle: number) => { callbacks.delete(handle) },
@@ -53,7 +54,10 @@ const fake = (firefox: boolean) => {
 }
 
 describe('requestVideoFrameCallback over a video', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
 
   const follow = (video: HTMLVideoElement) => {
     const reported: number[] = []
@@ -80,6 +84,44 @@ describe('requestVideoFrameCallback over a video', () => {
     expect(reported).toEqual([1, 2, 3, 4, 5, 6, 5])
     video.dispatchEvent(new Event('pause'))
     expect(reported, 'the same picture came twice').toHaveLength(7)
+  })
+
+  it('knows the picture on screen where a busy Firefox counts one after it was reported', () => {
+    const { video, show, report } = fake(true)
+    const { reported } = follow(video)
+    for (const picture of [1, 2, 3]) {
+      show(1)
+      report(picture)
+    }
+    report(4)
+    show(2)
+    video.dispatchEvent(new Event('pause'))
+    expect(reported).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('looks once more for a picture that a busy Firefox counts after the pause', () => {
+    vi.useFakeTimers()
+    const { video, show, report } = fake(true)
+    const { reported } = follow(video)
+    const pause = () => {
+      for (const picture of [1, 2, 3, 4, 5]) {
+        show(1)
+        report(picture)
+      }
+      video.dispatchEvent(new Event('pause'))
+      show(1)
+    }
+    pause()
+    vi.runAllTimers()
+    expect(reported.splice(0)).toEqual([1, 2, 3, 4, 5, 6])
+    pause()
+    video.dispatchEvent(new Event('seeking'))
+    vi.runAllTimers()
+    expect(reported.splice(0), 'after a jump it is another picture').toEqual([1, 2, 3, 4, 5])
+    pause()
+    Object.assign(video, { paused: false })
+    vi.runAllTimers()
+    expect(reported, 'while it plays the pictures are reported anyway').toEqual([1, 2, 3, 4, 5])
   })
 
   it('leaves out a callback that was cancelled, and waits for four pictures after a seek', () => {
@@ -133,9 +175,11 @@ const behind = async ([{ requestVideoFrameCallback: request }, { pauses, busy = 
     return Array.from({ length: 8 }, (_, bit) => data[(bit * 8 + 4) * 4]! > 127 ? 2 ** bit : 0).reduce((sum, bit) => sum + bit)
   }
   let reported = -1
+  let reports = 0
   let asks = true
   const onPicture = (_: number, { mediaTime }: VideoFrameCallbackMetadata) => {
     reported = Math.round(mediaTime * FPS)
+    reports++
     if (asks) request(video, onPicture)
   }
   request(video, onPicture)
@@ -144,8 +188,11 @@ const behind = async ([{ requestVideoFrameCallback: request }, { pauses, busy = 
     video.currentTime = (20 + round * 9 + 0.5) / FPS
     await new Promise(done => video.addEventListener('seeked', done, { once: true }))
     video.playbackRate = rate
+    reports = 0
     await video.play()
     await wait(600 + round * 37)
+    // the ponyfill needs four, which take a busy computer longer
+    for (let tries = 0; reports < 5 && tries < 200; tries++) await wait(20)
     if (late) {
       asks = false
       await wait(300)
