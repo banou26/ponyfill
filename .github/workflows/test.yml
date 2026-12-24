@@ -1,0 +1,47 @@
+# The check of every pull request, and of every release (publish.yaml calls it).
+name: Test
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, engines: chromium firefox }
+          # the WebKit that freezes and plays as Safari does is the one on a Mac
+          - { os: macos-latest, engines: webkit }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright-core install --with-deps ${{ matrix.engines }}
+      - run: npm test
+        env:
+          # none of these may be left out
+          ENGINES: ${{ matrix.engines }}
+
+      # `vp lint` is the only check that typechecks tests/: vitest strips types, and `typecheck` reads
+      # tsconfig.json, which includes src/ alone. Without it a broken type test passes all the rest.
+      - run: npm run typecheck && npx vp lint
+        if: matrix.os == 'ubuntu-latest'
