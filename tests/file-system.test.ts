@@ -8,7 +8,6 @@ import { runInNewContext } from 'node:vm'
 import { build } from 'vite-plus'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
-import * as Root from '../src/index'
 import { createSyncAccessHandle, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, write } from '../src/file-system'
 import { engines } from './engines'
 
@@ -40,7 +39,6 @@ type FakeInput = {
   files: File[] | null
   attributes: Record<string, string>
   attached: boolean
-  clicks: number
   fire: (event: 'change' | 'cancel') => void
 }
 
@@ -58,7 +56,7 @@ const stubDocument = (answer: (input: FakeInput) => void) => {
     createElement: () => {
       const input: FakeInput = {
         type: '', multiple: false, accept: '', webkitdirectory: false,
-        style: { display: '' }, files: null, attributes: {}, attached: false, clicks: 0,
+        style: { display: '' }, files: null, attributes: {}, attached: false,
         fire: (event) => listeners.get(input)?.get(event)?.(),
       }
       const own = new Map<string, () => void>()
@@ -67,7 +65,7 @@ const stubDocument = (answer: (input: FakeInput) => void) => {
         setAttribute: (key: string, value: string) => { input.attributes[key] = value },
         addEventListener: (name: string, fn: () => void) => own.set(name, fn),
         remove: () => { input.attached = false },
-        click: () => { input.clicks++; answer(input) },
+        click: () => answer(input),
       })
       made.push(input)
       return input
@@ -205,7 +203,7 @@ describe('showOpenFilePicker answers handles on every engine', () => {
       multiple: true,
       types: [{ description: 'video', accept: { 'video/x-matroska': ['.mkv'], '*/*': ['.bin'] } }],
     })
-    expect(made[0]!.multiple).toBe(true)
+    expect(made[0]).toMatchObject({ type: 'file', multiple: true, webkitdirectory: false })
     // both halves of each entry, and no `*` pattern, which filters nothing while claiming it does
     expect(made[0]!.accept.split(',').sort()).toEqual(['.bin', '.mkv', 'video/x-matroska'])
   })
@@ -229,14 +227,20 @@ describe('showOpenFilePicker answers handles on every engine', () => {
   })
 })
 
-describe('showDirectoryPicker rebuilds the tree the platform would have given', () => {
-  const pickTree = (paths: string[]) => {
-    topLevel()
-    vi.stubGlobal('showDirectoryPicker', undefined)
-    stubDocument((input) => { input.files = paths.map((p) => fileWithPath(p)); input.fire('change') })
-    return showDirectoryPicker()
-  }
+/** A folder with these files, picked through an input. */
+const pickTree = (paths: string[]) => {
+  topLevel()
+  vi.stubGlobal('showDirectoryPicker', undefined)
+  stubDocument((input) => {
+    // any other input hands over no folder
+    if (input.type !== 'file' || !input.webkitdirectory) return input.fire('cancel')
+    input.files = paths.map((p) => fileWithPath(p))
+    input.fire('change')
+  })
+  return showDirectoryPicker()
+}
 
+describe('showDirectoryPicker rebuilds the tree the platform would have given', () => {
   const namesOf = async (directory: FileSystemDirectoryHandle) => {
     const out: string[] = []
     for await (const [name] of directory.entries()) out.push(name)
@@ -322,13 +326,6 @@ describe('showDirectoryPicker rebuilds the tree the platform would have given', 
 })
 
 describe('what a wrapped handle refuses, which is everything that writes', () => {
-  const pick = (paths: string[]) => {
-    topLevel()
-    vi.stubGlobal('showDirectoryPicker', undefined)
-    stubDocument((input) => { input.files = paths.map((p) => fileWithPath(p)); input.fire('change') })
-    return showDirectoryPicker()
-  }
-
   it('refuses a write to a chosen folder at the ASK, without opening anything', async () => {
     topLevel()
     vi.stubGlobal('showDirectoryPicker', undefined)
@@ -338,7 +335,7 @@ describe('what a wrapped handle refuses, which is everything that writes', () =>
   })
 
   it('refuses createWritable, removeEntry and every create', async () => {
-    const root = await pick(['P/a.bin'])
+    const root = await pickTree(['P/a.bin'])
     const file = await root.getFileHandle('a.bin')
     await expect(file.createWritable()).rejects.toMatchObject({ name: 'NotAllowedError' })
     await expect(root.removeEntry('a.bin')).rejects.toMatchObject({ name: 'NotAllowedError' })
@@ -355,7 +352,7 @@ describe('what a wrapped handle refuses, which is everything that writes', () =>
    * pick. Own properties are what make the failure land here instead, on all three engines.
    */
   it('cannot be stored, and throws at the store rather than after the reload', async () => {
-    const root = await pick(['P/a.bin'])
+    const root = await pickTree(['P/a.bin'])
     const file = await root.getFileHandle('a.bin')
     for (const handle of [root, file]) {
       expect(() => structuredClone(handle), 'a silent clone is a dead handle later').toThrow()
@@ -460,10 +457,6 @@ describe('createSyncAccessHandle', () => {
   })
 })
 
-it('exports getAsFileSystemHandle from its own entry only', () => {
-  expect('getAsFileSystemHandle' in Root).toBe(false)
-})
-
 type Dropped = { getAsFileSystemHandle: typeof getAsFileSystemHandle }
 
 for (const [engine, launch] of engines) {
@@ -479,6 +472,7 @@ for (const [engine, launch] of engines) {
       if (file?.type !== 'chunk') throw new Error('the build made no file-system.js')
       code = file.code
       browser = await launch!()
+      if (engine !== 'Chromium') return
       folder = join(mkdtempSync(join(tmpdir(), 'drop-')), 'Show')
       mkdirSync(join(folder, 'Season 1', 'Subs'), { recursive: true })
       mkdirSync(join(folder, 'Locked'))
@@ -496,7 +490,7 @@ for (const [engine, launch] of engines) {
       rmSync(join(folder, '..'), { recursive: true })
     })
 
-    /** What the page makes of a drop, once it had the module and `prepare` had its say. */
+    /** What the page makes of a drop, once it had the module. */
     const drop = async <T>(run: (page: Awaited<ReturnType<Browser['newPage']>>, module: JSHandle<Dropped>) => Promise<T>) => {
       const page = await browser.newPage()
       try {

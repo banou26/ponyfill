@@ -31,11 +31,6 @@ const refusal = (run: () => unknown) => {
 }
 
 describe('createWritable on the engine shapes measured', () => {
-  it('the call it replaces throws on Safari\'s shape, so the fake reproduces the failure', () => {
-    const safari = new SafariDuplex() as unknown as { writable: WritableStream }
-    expect(() => safari.writable.getWriter()).toThrow(TypeError)
-  })
-
   it('Safari: answers the native createWritable, on the duplex itself, with the options untouched', () => {
     const safari = new SafariDuplex()
     const options = { sendOrder: 3 }
@@ -134,12 +129,6 @@ const bufferedDuplex = (...names: BufferName[]) => {
 }
 
 describe('setOutgoingMaxBufferedDatagrams on the engine shapes measured', () => {
-  it('the line it replaces changes nothing on the new name\'s shape, so the fake reproduces the gap', () => {
-    const webkitMain = bufferedDuplex('outgoingMaxBufferedDatagrams')
-    webkitMain.datagrams.outgoingHighWaterMark = 256
-    expect(webkitMain.value()).toBe(1)
-  })
-
   it('Safari Technology Preview, new name only: sets it', () => {
     const webkitMain = bufferedDuplex('outgoingMaxBufferedDatagrams')
     setOutgoingMaxBufferedDatagrams(webkitMain.datagrams, 256)

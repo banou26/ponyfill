@@ -12,7 +12,7 @@ export default defineConfig({
     options: { typeAware: true, typeCheck: true },
     overrides: [
       {
-        files: ['tests/**', '**/*.spec.ts', '**/*.test.ts', 'examples/**'],
+        files: ['tests/**'],
         rules: {
           'no-floating-promises': 'off',
           'no-unused-vars': 'off',

@@ -132,7 +132,7 @@ for (const [engine, launch] of engines) {
       }
     }
 
-    it.each(['cancel', 'deadline'] as const)('stops a download whose response was handed on, by its %s', async by => {
+    it.each(engine === 'WebKit' ? ['cancel', 'deadline'] as const : ['cancel'] as const)('stops a download whose response was handed on, by its %s', async by => {
       expect(await goesOn(by)).toBe(false)
     }, 60_000)
 

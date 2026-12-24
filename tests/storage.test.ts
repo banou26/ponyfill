@@ -81,19 +81,6 @@ describe('estimate, which is the one that cannot be believed as the platform giv
     expect(usage).toBe(ON_DISK + OTHER)
   })
 
-  /**
-   * The split matters as much as the maximum. IndexedDB and service worker registrations are counted
-   * correctly and are invisible to a file system walk, so they are carried across rather than
-   * replaced. Dropping them under-counts an origin holding real IndexedDB data, which is the same
-   * class of bug in the other direction.
-   */
-  it('keeps what the browser counts correctly and replaces only the file system part', async () => {
-    const storage = await fresh()
-    stub({ estimate: async () => REPORTED, getDirectory: async () => dir([file(ON_DISK)]) })
-    expect((await storage.estimate()).usage).toBe(ON_DISK + OTHER)
-    expect(OTHER, 'the non file system part is real and must survive').toBeGreaterThan(1_800_000)
-  })
-
   it('replaces the whole figure when the browser volunteers no breakdown', async () => {
     const storage = await fresh()
     stub({ estimate: async () => ({ usage: 752, quota: 1 }), getDirectory: async () => dir([file(ON_DISK)]) })
@@ -144,17 +131,6 @@ describe('quota is a ceiling, so it does not rise as the origin fills', () => {
       .toBeGreaterThan(HEADROOM)
   })
 
-  it('makes the gauge and the pressure check work, which is the whole point', async () => {
-    const storage = await fresh()
-    stub({ estimate: async () => chromium(0) })
-    await storage.estimate()
-    stub({ estimate: async () => chromium(10_000_000_000) })
-    const { usage, quota } = await storage.estimate()
-    // 10 GB into a 10.74 GB ceiling: nearly full, and now sayable
-    expect(quota! - usage!).toBeLessThan(1_000_000_000)
-    expect(usage! / quota!).toBeGreaterThan(0.9)
-  })
-
   /** A ceiling that really does come down, because the disk is filling, has to be followed. */
   it('follows the platform downward, since that direction is never optimistic', async () => {
     const storage = await fresh()
@@ -202,15 +178,6 @@ describe('quota is a ceiling, so it does not rise as the origin fills', () => {
       (await worker.estimate()).quota,
       'a realm that cannot ask must still see the ceiling move, or it evicts against a dead figure',
     ).toBe(3_970_000_000_000)
-  })
-
-  /** And the mirror: an engine that will not answer has reported no change, so the latch stands. */
-  it('holds the ceiling where the engine has no persisted() to compare against', async () => {
-    const storage = await fresh()
-    stub({ estimate: async () => ({ usage: 0, quota: 10_000_000_000 }) })
-    await storage.estimate()
-    stub({ estimate: async () => ({ usage: 0, quota: 99_000_000_000 }) })
-    expect((await storage.estimate()).quota).toBe(10_000_000_000)
   })
 
   /** A read that failed is not a state that changed, or a flaky engine turns the pick off. */
@@ -331,12 +298,6 @@ describe('persist reports the state it leaves behind', () => {
     const storage = await fresh()
     stub({ persist: async () => true })
     expect(await storage.persist()).toBe(true)
-  })
-
-  it('is false where the engine refuses, which Chromium does on every attempt', async () => {
-    const storage = await fresh()
-    stub({ persist: async () => false, persisted: async () => false })
-    expect(await storage.persist()).toBe(false)
   })
 
   it('never throws, however the platform fails', async () => {

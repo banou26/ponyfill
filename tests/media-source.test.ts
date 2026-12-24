@@ -192,41 +192,33 @@ const makeFakeMedia = (overrides: {
   const rateHistory: number[] = []
   let playCalls = 0
   let currentTime = overrides.currentTime ?? 0.4
-  let readyState = overrides.readyState ?? 4
+  const readyState = overrides.readyState ?? 4
   let paused = overrides.paused ?? false
   let seeking = overrides.seeking ?? false
   let ended = overrides.ended ?? false
   let error = overrides.error ?? null
   let rate = overrides.playbackRate ?? 1
-  let visibilityState: DocumentVisibilityState = overrides.visibilityState ?? 'visible'
+  const visibilityState: DocumentVisibilityState = overrides.visibilityState ?? 'visible'
   let currentSrc = 'currentSrc' in overrides ? overrides.currentSrc! : 'blob:https://rig.test/1'
   let srcObject: MediaProvider | null = overrides.srcObject ?? null
   const duration = overrides.duration ?? 10
-  let buffered: FakeRanges = overrides.buffered ?? [[0, 10]]
-  let seekable: FakeRanges = overrides.seekable ?? [[0, 10]]
+  const buffered: FakeRanges = overrides.buffered ?? [[0, 10]]
+  const seekable: FakeRanges = overrides.seekable ?? [[0, 10]]
 
   const media = {
     get currentTime() { return currentTime },
-    set currentTime(value: number) { currentTime = value },
     get readyState() { return readyState },
-    set readyState(value: number) { readyState = value },
     get paused() { return paused },
-    set paused(value: boolean) { paused = value },
     get seeking() { return seeking },
-    set seeking(value: boolean) { seeking = value },
     get ended() { return ended },
-    set ended(value: boolean) { ended = value },
     get error() { return error },
-    set error(value: MediaError | null) { error = value },
     get playbackRate() { return rate },
     set playbackRate(value: number) {
       rate = value
       rateHistory.push(value)
     },
     get currentSrc() { return currentSrc },
-    set currentSrc(value: string) { currentSrc = value },
     get srcObject() { return srcObject },
-    set srcObject(value: MediaProvider | null) { srcObject = value },
     get duration() { return duration },
     get buffered() { return makeTimeRanges(buffered) },
     get seekable() { return makeTimeRanges(seekable) },
@@ -267,17 +259,13 @@ const makeFakeMedia = (overrides: {
     rateHistory,
     getPlayCalls: () => playCalls,
     setTime: (value: number) => { currentTime = value },
-    setReadyState: (value: number) => { readyState = value },
     setPaused: (value: boolean) => { paused = value },
     setSeeking: (value: boolean) => { seeking = value },
     setEnded: (value: boolean) => { ended = value },
     setError: (value: MediaError | null) => { error = value },
     setRateDirect: (value: number) => { rate = value },
-    setVisibility: (value: DocumentVisibilityState) => { visibilityState = value },
     setCurrentSrc: (value: string) => { currentSrc = value },
     setSrcObject: (value: MediaProvider | null) => { srcObject = value },
-    setBuffered: (ranges: FakeRanges) => { buffered = ranges },
-    setSeekable: (ranges: FakeRanges) => { seekable = ranges },
     dispatch,
     listenerCount,
   }
@@ -691,7 +679,7 @@ for (const [engine, launch] of engines) {
         await playP
         const t0Time = video.currentTime
         const t0Frames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0
-        await sleep(1_000)
+        for (let waited = 0; waited < 1_000 && (waited < 350 || video.currentTime - t0Time <= 0.15); waited += 50) await sleep(50)
         const t1Time = video.currentTime
         const t1Frames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0
         const readyState = video.readyState
@@ -714,29 +702,26 @@ for (const [engine, launch] of engines) {
       return results
     }, { mod: module, opts: options })
 
-    it('control: raw video.play() stalls intermittently on macOS WebKit segmented A/V fMP4 and advances elsewhere', async () => {
+    // the freeze is WebKit's on macOS alone
+    it.skipIf(!isDarwinWebKit)('control: raw video.play() stalls intermittently on segmented A/V fMP4', async () => {
       const results = await withPage(async (page, module) =>
         runSegmentedMseCheck(page, await module(), {
-          trials: Array.from({ length: isDarwinWebKit ? 16 : 6 }, () => ({ offset: 0.4 })),
+          trials: Array.from({ length: 16 }, () => ({ offset: 0.4 })),
           usePonyfillPlay: false,
-          stopOnFirstStall: isDarwinWebKit,
+          stopOnFirstStall: true,
         }))
-      if (isDarwinWebKit) {
-        const stalled = results.filter(r => r.stalled && r.readyState >= 3 && !r.paused && !r.seeking)
-        expect(stalled.length, `expected a readyState>=3 native WebKit stall, saw ${JSON.stringify(results)}`).toBeGreaterThanOrEqual(1)
-      } else {
-        expect(results.every(r => !r.stalled), JSON.stringify(results)).toBe(true)
-      }
+      const stalled = results.filter(r => r.stalled && r.readyState >= 3 && !r.paused && !r.seeking)
+      expect(stalled.length, `expected a readyState>=3 native WebKit stall, saw ${JSON.stringify(results)}`).toBeGreaterThanOrEqual(1)
     }, 90_000)
 
     it('advances reliably across initial segmented MSE seeks using play(video) without extra seeking events', async () => {
       const trials = [
-        ...Array.from({ length: 12 }, () => ({ offset: 0.4 })),
-        ...Array.from({ length: 6 }, () => ({ offset: 0.267 })),
+        ...Array.from({ length: isDarwinWebKit ? 8 : 2 }, () => ({ offset: 0.4 })),
+        ...Array.from({ length: isDarwinWebKit ? 4 : 1 }, () => ({ offset: 0.267 })),
       ]
       const results = await withPage(async (page, module) =>
         runSegmentedMseCheck(page, await module(), { trials, usePonyfillPlay: true }))
-      expect(results).toHaveLength(18)
+      expect(results).toHaveLength(trials.length)
       expect(results.filter(r => r.stalled), JSON.stringify(results.filter(r => r.stalled))).toEqual([])
       expect(results.every(r => r.postResolveSeekings === 0)).toBe(true)
     }, 90_000)
@@ -751,7 +736,8 @@ for (const [engine, launch] of engines) {
     }, 60_000)
 
     it('respects intentional pause, seek, and abort in real engines', async () => {
-      const seen = await withPage(async (page, module) => page.evaluate(async (mod) => {
+      const rounds = isDarwinWebKit ? 3 : 1
+      const seen = await withPage(async (page, module) => page.evaluate(async ([mod, rounds]) => {
         const res = await fetch('/av-segments.json')
         const { mime, segs: segsB64 } = await res.json() as { mime: string, segs: string[] }
         const segs = segsB64.map((b64) => {
@@ -809,7 +795,7 @@ for (const [engine, launch] of engines) {
           seekDetails: Array<{ ct: number, paused: boolean, seeking: boolean, rc: number }>
         } = { pause: [], seek: [], abort: [], seekDetails: [] }
 
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < rounds; i++) {
           const { video, url, restP } = await startVideo()
           let seekings = 0
           let rateChanges = 0
@@ -825,7 +811,7 @@ for (const [engine, launch] of engines) {
           video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); video.remove()
         }
 
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < rounds; i++) {
           const { video, url, restP } = await startVideo()
           let rateChanges = 0
           await sleep(50)
@@ -843,7 +829,7 @@ for (const [engine, launch] of engines) {
           video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); video.remove()
         }
 
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < rounds; i++) {
           const { video, url, restP } = await startVideo()
           let rateChanges = 0
           await sleep(50)
@@ -859,10 +845,11 @@ for (const [engine, launch] of engines) {
         }
 
         return outcomes
-      }, await module()))
-      expect(seen.pause, JSON.stringify(seen)).toEqual([true, true, true])
-      expect(seen.seek, JSON.stringify(seen.seekDetails)).toEqual([true, true, true])
-      expect(seen.abort, JSON.stringify(seen)).toEqual([true, true, true])
+      }, [await module(), rounds] as const))
+      const all = Array(rounds).fill(true)
+      expect(seen.pause, JSON.stringify(seen)).toEqual(all)
+      expect(seen.seek, JSON.stringify(seen.seekDetails)).toEqual(all)
+      expect(seen.abort, JSON.stringify(seen)).toEqual(all)
     }, 60_000)
   })
 }

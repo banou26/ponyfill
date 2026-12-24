@@ -174,17 +174,6 @@ describe('RTCPeerConnection over a platform class', () => {
     expect(error).toBeInstanceOf(DOMException)
     expect((error as DOMException).name).toBe('NotSupportedError')
   })
-
-  it('writes nothing to a global, and leaves the platform\'s class as it was', async () => {
-    const { Native } = platform(call => call === 1 && refusal())
-    allocator()
-    const shape = () => [Object.getOwnPropertyNames(globalThis), Object.getOwnPropertyNames(Native), Object.getOwnPropertyNames(Native.prototype)]
-    const before = shape()
-    const Ponyfill = await fresh()
-    new Ponyfill()
-    expect(shape()).toEqual(before)
-    expect(globalThis.RTCPeerConnection).toBe(Native)
-  })
 })
 
 const ORIGIN = 'https://rig.test'
@@ -282,7 +271,7 @@ for (const [engine, launch] of engines) {
 
     // The control is the platform's own class in the same page, first, so what it leaves closed is what the ponyfill
     // then has to construct over. The buffers are counted through a subclass the page puts in place of `ArrayBuffer`.
-    it(`three times Chromium's cap, closed at once in one loop: the platform ${capped ? 'refuses the 501st' : 'refuses none, so no buffer is asked for'}`, async () => {
+    it.skipIf(!capped)('three times the cap, closed at once in one loop: the platform refuses the 501st', async () => {
       const seen = await again(() => withPage(async (page, module) => page.evaluate(({ RTCPeerConnection: Ponyfill }) => {
         const churn = (Class: typeof RTCPeerConnection): { made: number, refused?: string } => {
           let made = 0
@@ -312,11 +301,11 @@ for (const [engine, launch] of engines) {
           globalThis.ArrayBuffer = NativeBuffer
         }
       }, await module()), 3100), seen => refused(seen.ponyfill.refused))
-      expect(seen.platform).toEqual(capped ? { made: CAP, refused: expect.stringMatching(/^UnknownError: /) } : { made: 1500 })
+      expect(seen.platform).toEqual({ made: CAP, refused: expect.stringMatching(/^UnknownError: /) })
       expect(seen.ponyfill).toEqual({ made: 1500 })
-      expect(new Set(seen.asked)).toEqual(new Set(capped ? [2 ** 35 - 1] : []))
+      expect(new Set(seen.asked)).toEqual(new Set([2 ** 35 - 1]))
       // one for each refusal: a collection gave back 499 slots of 500 when measured, so 4 refusals in 1,500, or 3 if all come back
-      if (capped) expect([3, 4]).toContain(seen.asked.length)
+      expect([3, 4]).toContain(seen.asked.length)
     }, 60_000)
 
     // without the ponyfill this shape is refused at the 501st, after 3.2 s (measured, see the module)

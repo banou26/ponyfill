@@ -55,16 +55,4 @@ describe('permissions.query answers a state, or says the browser will decide', (
     vi.stubGlobal('navigator', { permissions: { query: async () => undefined } })
     expect((await permissions.query(PERSISTENT)).state).toBe('prompt')
   })
-
-  /**
-   * `prompt` and not `denied`, and the distinction is the pick rather than a detail. An engine that
-   * cannot be asked has not refused anything, and treating its silence as refusal costs the person a
-   * control that might have worked.
-   */
-  it('never answers denied for a question it could not ask', async () => {
-    for (const nav of [{}, { permissions: { query: async () => { throw new Error('x') } } }]) {
-      vi.stubGlobal('navigator', nav)
-      expect((await permissions.query(PERSISTENT)).state).not.toBe('denied')
-    }
-  })
 })

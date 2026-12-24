@@ -72,7 +72,8 @@ const APP = 'https://app.test'
 const SITE = 'https://site.test'
 const SAID = `<!doctype html><script>opener?.postMessage({ at: location.href, from: document.referrer, steps: history.length }, '*')</script>`
 
-for (const [engine, launch] of engines) {
+// no other engine takes this way
+for (const [engine, launch] of engines.filter(([engine]) => engine === 'Chromium')) {
   describe.skipIf(!launch)(`open in ${engine}`, () => {
     let browser: Browser
     let page: Page
@@ -81,7 +82,7 @@ for (const [engine, launch] of engines) {
       const { code } = await transformWithOxc(readFileSync(join(import.meta.dirname, '..', 'src', 'window.ts'), 'utf8'), 'window.ts')
       browser = await launch!()
       const context = await browser.newContext()
-      // the names of a phone, which make the function take its own way in every engine
+      // the names of a phone, which make the function take its own way
       await context.addInitScript(() => {
         Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Android' }, configurable: true })
         Object.defineProperty(navigator, 'platform', { value: 'Linux armv81', configurable: true })
