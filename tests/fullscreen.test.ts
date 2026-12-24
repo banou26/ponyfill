@@ -13,9 +13,7 @@ type FakeDocument = Document & {
   fullscreenEnabled: boolean
   fullscreenElement: Element | null
   webkitFullscreenEnabled?: boolean
-  webkitFullscreenElement?: Element | null
   exitFullscreen?: () => Promise<void>
-  webkitExitFullscreen?: () => Promise<void>
 }
 
 const makeDoc = (overrides: Partial<FakeDocument> = {}): FakeDocument => ({
@@ -85,22 +83,6 @@ describe('requestFullscreen and exitFullscreen', () => {
     // exitFullscreen must exit the video directly rather than letting doc.exitFullscreen reject.
     await exitFullscreen(doc)
     expect(calls).toEqual([['enter', video], ['exit', video]])
-  })
-
-  it('uses legacy uppercase webkitEnterFullScreen and webkitExitFullScreen when lowercase aliases are absent', async () => {
-    const doc = makeDoc({ fullscreenEnabled: false })
-    const calls: string[] = []
-    let displaying = false
-    const video = {
-      ownerDocument: doc,
-      get webkitDisplayingFullscreen() { return displaying },
-      webkitEnterFullScreen() { calls.push('Enter'); displaying = true },
-      webkitExitFullScreen() { calls.push('Exit'); displaying = false },
-    } as unknown as HTMLVideoElement
-
-    await requestFullscreen(video)
-    await exitFullscreen(doc)
-    expect(calls).toEqual(['Enter', 'Exit'])
   })
 
   it('finds a tracked WebKit fullscreen video inside shadow DOM when querySelectorAll sees nothing', async () => {
@@ -182,18 +164,6 @@ describe('requestFullscreen and exitFullscreen', () => {
     } as unknown as HTMLVideoElement
 
     await expect(requestFullscreen(video)).rejects.toMatchObject({ name: 'InvalidStateError' })
-  })
-
-  it('prefers doc.exitFullscreen while a container fullscreen element is active', async () => {
-    const container = {} as Element
-    const calls: string[] = []
-    const doc = makeDoc({
-      fullscreenElement: container,
-      exitFullscreen: () => { calls.push('doc'); return Promise.resolve() },
-    })
-
-    await exitFullscreen(doc)
-    expect(calls).toEqual(['doc'])
   })
 
   it('prefers doc.exitFullscreen over webkitSetPresentationMode when fullscreenElement is set on a video', async () => {

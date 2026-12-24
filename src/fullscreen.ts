@@ -20,9 +20,8 @@
  * 2026-12-23, Safari in the simulators of an iPhone 17 (iOS 26.5) and an iPad A16 (iPadOS 26.5): the
  * iPad has element fullscreen. On the iPhone `document.fullscreenEnabled`,
  * `document.webkitFullscreenEnabled` and `Element.requestFullscreen` are absent, and only a `<video>`
- * goes, via `webkitSetPresentationMode('fullscreen')` (where enabled) and `webkitEnterFullscreen()` /
- * `webkitEnterFullScreen()`, exiting via `webkitSetPresentationMode('inline')` or
- * `webkitExitFullscreen()` / `webkitExitFullScreen()`.
+ * goes, via `webkitSetPresentationMode('fullscreen')` (where enabled) and `webkitEnterFullscreen()`,
+ * exiting via `webkitSetPresentationMode('inline')` or `webkitExitFullscreen()`.
  * Entering video fullscreen via those methods does not populate `document.fullscreenElement`, so
  * `document.exitFullscreen()` rejects instead of leaving fullscreen.
  *
@@ -31,11 +30,11 @@
  * `requestFullscreen(element, options?)` calls `element.requestFullscreen` (or
  * `webkitRequestFullscreen`) synchronously when the document allows element fullscreen, falling back
  * on `<video>` to `webkitSetPresentationMode('fullscreen')` (when `webkitSupportsPresentationMode`
- * allows it) or `webkitEnterFullscreen()` / `webkitEnterFullScreen()` synchronously inside the user
- * gesture. Non-video elements where document fullscreen is disabled reject loudly with
- * `NotSupportedError`. `exitFullscreen(doc, fallbackElement?)` exits WebKit presentation or video
- * fullscreen before delegating to `doc.exitFullscreen()`, and also tracks videos entered inside
- * shadow roots via a per-document `WeakRef` or `fallbackElement`. `fullscreenEnabled(doc, element?)`
+ * allows it) or `webkitEnterFullscreen()` synchronously inside the user gesture. Non-video elements
+ * where document fullscreen is disabled reject loudly with `NotSupportedError`.
+ * `exitFullscreen(doc, fallbackElement?)` exits WebKit presentation or video fullscreen before
+ * delegating to `doc.exitFullscreen()`, and also tracks videos entered inside shadow roots via a
+ * per-document `WeakRef` or `fallbackElement`. `fullscreenEnabled(doc, element?)`
  * checks document support or whether `element` supports WebKit `<video>` fullscreen, and
  * `fullscreenElement(doc, fallbackElement?)` returns the active document or WebKit video fullscreen
  * element.
@@ -61,9 +60,7 @@ type WebKitVideoElement = Element & {
   webkitSupportsFullscreen?: boolean
   readyState?: number
   webkitEnterFullscreen?: () => void
-  webkitEnterFullScreen?: () => void
   webkitExitFullscreen?: () => void
-  webkitExitFullScreen?: () => void
 }
 
 // Tracks the video entered via WebKit fallback per document so `exitFullscreen(doc)` finds videos inside shadow roots.
@@ -83,7 +80,7 @@ const supportsWebKitVideoFullscreen = (video: WebKitVideoElement): boolean => {
   ) {
     return true
   }
-  const enter = video.webkitEnterFullscreen ?? video.webkitEnterFullScreen
+  const enter = video.webkitEnterFullscreen
   if (typeof enter !== 'function') return false
   // Before metadata (`readyState === 0`), WebKit leaves `webkitSupportsFullscreen` false even on playable videos.
   if (typeof video.readyState === 'number' && video.readyState > 0 && video.webkitSupportsFullscreen === false) return false
@@ -117,7 +114,7 @@ const tryResolve = (fn: () => Promise<void> | void): Promise<void> => {
 
 const tryVideoFallback = (element: Element, doc: Document | undefined): Promise<void> | undefined => {
   const video = element as WebKitVideoElement
-  const enter = video.webkitEnterFullscreen ?? video.webkitEnterFullScreen
+  const enter = video.webkitEnterFullscreen
 
   if (typeof video.webkitSetPresentationMode === 'function') {
     const supported =
@@ -225,7 +222,7 @@ export const exitFullscreen = (doc: Document, fallbackElement?: Element | null):
 
   const video = findWebKitFullscreenVideo(doc, fallbackElement)
   if (video) {
-    const exitVideo = video.webkitExitFullscreen ?? video.webkitExitFullScreen
+    const exitVideo = video.webkitExitFullscreen
     if (video.webkitPresentationMode === 'fullscreen' && typeof video.webkitSetPresentationMode === 'function') {
       try {
         video.webkitSetPresentationMode('inline')
