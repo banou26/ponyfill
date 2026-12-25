@@ -36,6 +36,9 @@ jobs:
 
       - run: npm ci
       - run: npx playwright-core install --with-deps ${{ matrix.engines }}
+      # Firefox brings no graphics card in software of its own
+      - run: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+        if: matrix.os == 'ubuntu-latest'
       - run: npm test
         env:
           # none of these may be left out

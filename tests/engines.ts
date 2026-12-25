@@ -21,7 +21,10 @@ const launcher = (type: BrowserType, path?: string, options?: LaunchOptions) =>
  * Playwright's plays little through MediaSource, and is not what Safari is.
  */
 export const engines: [string, (() => Promise<Browser>) | undefined][] = [
-  ['Chromium', launcher(chromium, process.env.CHROME_PATH ?? which('google-chrome-stable'), { args: ['--mute-audio'] })],
+  ['Chromium', launcher(chromium, process.env.CHROME_PATH ?? which('google-chrome-stable'), {
+    // WebGPU in software, since GitHub's machines have no graphics card
+    args: ['--mute-audio', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'],
+  })],
   ['Firefox', launcher(firefox, process.env.FIREFOX_PATH, { firefoxUserPrefs: { 'media.volume_scale': '0.0' } })],
   ['WebKit', process.platform === 'darwin' ? launcher(webkit) : undefined],
 ]

@@ -66,6 +66,11 @@
       "import": "./build/abort-signal.js",
       "require": "./build/abort-signal.cjs"
     },
+    "./webgpu": {
+      "types": "./build/webgpu.d.ts",
+      "import": "./build/webgpu.js",
+      "require": "./build/webgpu.cjs"
+    },
     "./window": {
       "types": "./build/window.d.ts",
       "import": "./build/window.js",
@@ -117,7 +122,8 @@
     "webrtc",
     "media-source",
     "fullscreen",
-    "video-rvfc"
+    "video-rvfc",
+    "webgpu"
   ],
   "sideEffects": false
 }
