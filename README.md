@@ -715,9 +715,9 @@ ponyfill, in turns within one page, for three questions that keep a card busy fo
 | Firefox 161, Linux, Radeon 890M | **100**, 2 | **101**, 35 | **303**, 190 |
 | Firefox 153, macOS | **104**, 2 | **102**, 22 | **208**, 120 |
 | Firefox 164 (Nightly), macOS | 0, 0 | 15, 15 | 113, 113 |
-| Chrome 158, Linux, Radeon 890M | 3.0, 1.8 | 28, 28 | 224, 226 |
+| Chrome 158, Linux, Radeon 890M | 3.2, 2.2 | 28, 28 | 164, 165 |
 | Chromium 151, macOS | 0.4, 0.4 | 8, 8 | 71, 71 |
-| WebKit 26.5, macOS | 1, 1 | 16, 16 | 114, 115 |
+| WebKit 26.5, macOS | 0, 0 | 16, 16 | 114, 114 |
 
 Firefox up to 163 looks whether the card is done when something is submitted, and otherwise ten times a
 second. Firefox 164 waits on a thread of its own instead (bug 1870699). Chromium looks when a message for the
