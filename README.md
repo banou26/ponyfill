@@ -15,7 +15,7 @@ and call the same method names the platform uses, so a call site reads the same 
 `grep` can still find every place that needed the workaround. A method of an object you already hold
 is a function of the same name that takes that object first, exported from its module's own entry
 rather than the root, since the root holds the platform's global names: `createWritable(datagrams)`
-from `@banou/ponyfill/webtransport`. An attribute the engines name differently is set through `set`
+from `@banou/ponyfill/webtransport`. An attribute the engines name or treat differently is set through `set`
 and the platform's name, object first: `setOutgoingMaxBufferedDatagrams(datagrams, 256)` for
 `datagrams.outgoingMaxBufferedDatagrams = 256`, so a case-insensitive `grep` for the attribute finds it.
 
@@ -586,13 +586,53 @@ pipeline without dispatching `seeking`. Pause, seek, abort, emptied, error, ende
 `play(media)` cancels the check at once.
 
 Measured 2026-12-23 with Safari in the iPhone 17 simulator (iOS 26.5): the clock never froze there, with a jump
-right before `play()` or without one (0 of 24). And this is when a `play()` with sound may start, which stays with the
-caller:
+right before `play()` or without one (0 of 24). And this is when a `play()` with sound may start, unless
+[`setMuted`](#setmuted) was called for the element, for which any press on the page counts:
 
 - An element that was loaded or played inside a tap may start on its own later: 9 s after it, with another film, and
   moved within the page. One made outside a tap is refused with `NotAllowedError`.
 - After the `ended` of an element that may, a new element may as well, if its source, `load()` or `play()` comes
   within 1 s (45 changes of film, no exception).
+
+### `setMuted`
+
+`HTMLMediaElement.muted`, set through a function that takes the element first, from `@banou/ponyfill/media-element` only, so
+that in Safari too one press anywhere on the page lets scripts turn sound on.
+
+```ts
+import { setMuted } from '@banou/ponyfill/media-element'
+
+const video = document.createElement('video')
+setMuted(video, true)  // as the video is made: from here on a press counts for it
+// later, in a script, with no press of its own
+setMuted(video, false)
+```
+
+Measured 2026-12-26 with real presses: Safari 27.2 on a Mac, and in the simulator on an iPhone 17 (iOS 26.5 and 27.2) and an
+iPad A16 (iPadOS 27.2), which all did the same. Chromium 151 and Firefox 153 had the rule for sound that people's browsers
+have. A script turns on the sound of a silent video, 7 s after a press elsewhere on the page:
+
+| the video | Safari | Safari with `setMuted` | Chromium, Firefox |
+| --- | --- | --- | --- |
+| played at the press | pauses | plays on | plays on |
+| was empty then, and was filled and started later | pauses | plays on | plays on |
+| was paused, and is started with sound | `NotAllowedError` | plays | plays |
+| was made 1.3 s after the press | plays on | plays on | plays on |
+| was made 7 s after the press | pauses | pauses | plays on |
+| nobody pressed | pauses | pauses | pauses |
+
+No error tells of the pause, only its event. So an app with two videos that hands the sound from one to the other sees the
+second one stop. WebKit wants a press for the very element: that it is made, played or loaded, or its `muted` or `autoplay`
+changed, within 5 s after one. From then on it never asks again.
+
+**In WebKit the first call has the next press on the page, or one that is still fresh, count for that element.** Then `play()`
+is called on one that plays, and on any other `muted` is turned over and back, which sends two `volumechange`. One with the
+`autoplay` attribute has that turned over and back instead, since a change of `muted` would start it. Everywhere else only
+`muted` is set. After that press `video.muted = false` works as well as `setMuted`.
+
+- **Make the video before the press that should count for it.** One made long after the last press waits for another.
+- A press inside a frame counts for the page in Chrome and Firefox. Here it does not, since the page does not see it.
+- A silent video with `autoplay` that waits on an iPhone until it is in view no longer waits after that press (by WebKit's source).
 
 ### `requestFullscreen`, `exitFullscreen`, `fullscreenEnabled`, `fullscreenElement`
 

@@ -51,6 +51,11 @@
       "import": "./build/media-source.js",
       "require": "./build/media-source.cjs"
     },
+    "./media-element": {
+      "types": "./build/media-element.d.ts",
+      "import": "./build/media-element.js",
+      "require": "./build/media-element.cjs"
+    },
     "./fullscreen": {
       "types": "./build/fullscreen.d.ts",
       "import": "./build/fullscreen.js",

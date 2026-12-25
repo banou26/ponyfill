@@ -21,7 +21,7 @@
  *     import { createWritable } from '@banou/ponyfill/webtransport'
  *     const writer = createWritable(webtransport.datagrams).getWriter()
  *
- * An ATTRIBUTE the engines name differently is set through `set` and the platform's name, object
+ * An ATTRIBUTE the engines name or treat differently is set through `set` and the platform's name, object
  * first, from the same entry, so `grep -i` for the attribute still finds every call site.
  * `datagrams.outgoingMaxBufferedDatagrams = 256` becomes
  *
