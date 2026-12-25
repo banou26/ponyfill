@@ -17,9 +17,10 @@ const forPart = (input: RequestInfo | URL, init?: RequestInit): Request | undefi
  *
  * ## What was measured, on what, and when
  *
- * 2026-12-25, one Mac, headless: a page and a worker ask another server for `range: bytes=100-`, and it redirects.
+ * 2026-12-25: a page and a worker ask another server for a part of a file, and it redirects. "Safari" is 27.2 on a
+ * Mac, 26.5 and 27.2 on a simulated iPhone 17, and WebKit 26.5 and 27.2 as Playwright brings them, all alike.
  *
- * | the page's service worker | WebKit 26.5, 27.2 (Playwright) | Chromium 159 | Firefox 159 |
+ * | the page's service worker | Safari | Chromium 159 | Firefox 159 |
  * | --- | --- | --- | --- |
  * | none, or without a `fetch` handler | the part | the part | the part |
  * | has one, which does not answer this request | **the whole file, status 200** | the part | the part |
@@ -32,15 +33,21 @@ const forPart = (input: RequestInfo | URL, init?: RequestInit): Request | undefi
  *
  * ## The pick
  *
- * Where a GET that names a range gets a redirected 200 in WebKit, the final address is asked as well, with the
- * same headers. Without a redirect they arrive. `Authorization` stays behind where that is another server, as it
- * does on a redirect. The first answer is dropped once the second is there, and stands where the second is none to
- * a range: an address that works only once, or a server that knows no ranges.
+ * Where a GET that names a range gets a redirected 200 in WebKit, that answer is dropped and the final address is
+ * asked, with the same headers. Without a redirect they arrive. `Authorization` stays behind where the first and
+ * the final address are on different servers. If the final one refuses, since it works only once, the first one is
+ * asked again, and the whole file is the answer, as it is without this package.
+ *
+ * The whole file is dropped before the next question, since it keeps one of the six connections that a browser
+ * opens to a server over HTTP/1.1. Dropped after the answer, six calls at once wait until six whole files are there
+ * (10 s for 40 MB each at 4 MB/s, 0.1 s like this).
  *
  * Every other request gets the platform's own call, and so does every other browser.
  *
- * WHAT THAT LOSES: what came of the whole file until the second answer (16 to 64 MB from the same Mac, one round
- * trip of any connection). An app that reads many parts of a file asks the first answer's `url` for the others.
+ * WHAT THAT LOSES: the time of one more request, and what came of the whole file until it was dropped (2 to 13 MB
+ * from the same Mac). The part says `redirected: false`, and its server hears the page's `Origin` and `Referer` as if
+ * it had been asked first. A whole file that the page's own service worker keeps from a redirect is asked for anew.
+ * An app that reads many parts of a file asks the first answer's `url` for the others.
  */
 export const fetch: typeof globalThis.fetch = async (input, init) => {
   const asked = globalThis.fetch(input, init)
@@ -48,13 +55,17 @@ export const fetch: typeof globalThis.fetch = async (input, init) => {
   const request = isWebKit() ? forPart(input, init) : undefined
   const answer = await asked
   if (!request || answer.status !== 200 || !answer.redirected) return answer
-  const again = new Request(answer.url, request)
-  if (new URL(answer.url).origin !== new URL(request.url).origin) again.headers.delete('authorization')
+  const drop = (unread?: Response) => { unread?.body?.cancel().catch(() => {}) }
+  drop(answer)
+  const final = new Request(answer.url, request)
+  if (new URL(answer.url).origin !== new URL(request.url).origin) final.headers.delete('authorization')
   // the caller's own, since WebKit collects one that only follows it, and an abort no longer arrives
   const signal = init?.signal === undefined ? (input as Request).signal : init.signal
-  const part = await globalThis.fetch(again, { signal }).catch(() => undefined)
+  // beside any other member a call forgets these two of its request
+  const { referrer, referrerPolicy } = request
+  const part = await globalThis.fetch(final, { signal, referrer, referrerPolicy }).catch(() => undefined)
   signal?.throwIfAborted()
-  const [taken, left] = part && [206, 416].includes(part.status) ? [part, answer] : [answer, part]
-  left?.body?.cancel().catch(() => {})
-  return taken
+  if (part && (part.status < 400 || part.status === 416)) return part
+  drop(part)
+  return globalThis.fetch(request, { signal, referrer, referrerPolicy })
 }

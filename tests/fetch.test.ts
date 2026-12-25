@@ -54,8 +54,12 @@ describe('fetch', () => {
     expect(Root.fetch).toBe(fetch)
   })
 
-  it('asks the final address once more for the part that a redirect lost, and drops the whole file', async () => {
-    const { calls, asked, dropped } = platform(WEBKIT, WHOLE, PART)
+  it('drops the whole file, and then asks the final address for the part that a redirect lost', async () => {
+    let before: Answer[] = []
+    const { calls, asked, dropped } = platform(WEBKIT, WHOLE, () => {
+      before = [...dropped]
+      return PART
+    })
     const init = { headers: { ...RANGE, 'x-own': 'one' }, cache: 'no-store', credentials: 'omit' } as const
     const answer = await fetch(FILE, init)
     expect(answer.status).toBe(206)
@@ -63,7 +67,7 @@ describe('fetch', () => {
     expect(asked).toHaveLength(2)
     expect(asked[1]).toMatchObject({ url: FINAL, method: 'GET', cache: 'no-store', credentials: 'omit' })
     expect(Object.fromEntries(asked[1]!.headers)).toEqual({ ...RANGE, 'x-own': 'one' })
-    expect(dropped).toEqual([WHOLE])
+    expect([before, dropped]).toEqual([[WHOLE], [WHOLE]])
   })
 
   it('takes a Request as well', async () => {
@@ -78,16 +82,33 @@ describe('fetch', () => {
     expect((await fetch(FILE, { headers: RANGE })).status).toBe(416)
   })
 
+  it('takes the whole file of a final address that knows no ranges', async () => {
+    const { asked, dropped } = platform(WEBKIT, WHOLE, { status: 200, url: FINAL })
+    const answer = await fetch(FILE, { headers: RANGE })
+    expect([answer.status, await answer.text()]).toEqual([200, '200'])
+    expect(asked).toHaveLength(2)
+    expect(dropped).toEqual([WHOLE])
+  })
+
   it.each<[string, Answer]>([
-    ['knows no ranges', { status: 200, url: FINAL }],
     ['works only once', { status: 403, url: FINAL }],
     ['is not reached again', new TypeError('Load failed')],
-  ])('keeps the whole file where the final address %s', async (_, second) => {
-    const { asked, dropped } = platform(WEBKIT, WHOLE, second)
-    const answer = await fetch(FILE, { headers: RANGE })
-    expect(asked).toHaveLength(2)
-    expect(dropped).toEqual(second instanceof Error ? [] : [second])
+  ])('asks the first address again where the final one %s', async (_, second) => {
+    const { asked, dropped } = platform(WEBKIT, WHOLE, second, { ...WHOLE })
+    const answer = await fetch(FILE, { headers: { ...RANGE, authorization: 'Bearer one' } })
     expect([answer.status, await answer.text()]).toEqual([200, '200'])
+    expect(asked.map(({ url, headers }) => [url, headers.get('range'), headers.get('authorization')])).toEqual([
+      [FILE, RANGE.range, 'Bearer one'], [FINAL, RANGE.range, null], [FILE, RANGE.range, 'Bearer one'],
+    ])
+    expect(dropped).toEqual([WHOLE, ...second instanceof Error ? [] : [second]])
+  })
+
+  it.each<RequestInit>([{ referrerPolicy: 'no-referrer' }, { referrer: '' }])('says no more of its page than the caller allows with %o', async init => {
+    const { asked } = platform(WEBKIT, WHOLE, { status: 403, url: FINAL }, WHOLE)
+    await fetch(FILE, { ...init, headers: RANGE, signal: new AbortController().signal })
+    const [first, ...others] = asked.map(({ referrer, referrerPolicy }) => ({ referrer, referrerPolicy }))
+    expect(first).toMatchObject(init)
+    expect(others).toEqual([first, first])
   })
 
   it.each<[string, object, Answer, RequestInit?]>([
@@ -140,17 +161,18 @@ describe('fetch', () => {
     expect(unheard).not.toHaveBeenCalled()
   })
 
-  it.each<[string, (signal: AbortSignal) => Call, unknown]>([
-    ['ends it', signal => [FILE, { headers: RANGE, signal }], 'enough'],
-    ['ends it, by the signal of a Request', signal => [new Request(FILE, { headers: RANGE, signal })], 'enough'],
-    ['changes nothing for a call without that signal', signal => [new Request(FILE, { headers: RANGE, signal }), { signal: null }], 206],
-  ])('an abort while it asks again %s', async (_, call, expected) => {
+  it.each<[string, Answer[], (signal: AbortSignal) => Call, unknown]>([
+    ['the final address ends it', [], signal => [FILE, { headers: RANGE, signal }], 'enough'],
+    ['the final address ends it, by the signal of a Request', [], signal => [new Request(FILE, { headers: RANGE, signal })], 'enough'],
+    ['the final address changes nothing for a call without that signal', [], signal => [new Request(FILE, { headers: RANGE, signal }), { signal: null }], 206],
+    ['the first address again ends it', [{ status: 403, url: FINAL }], signal => [FILE, { headers: RANGE, signal }], 'enough'],
+  ])('an abort while it asks %s', async (_, answers, call, expected) => {
     const cancel = new AbortController()
-    platform(WEBKIT, WHOLE, (_, init) => {
+    platform(WEBKIT, WHOLE, ...answers, (_, init) => {
       cancel.abort('enough')
       init?.signal?.throwIfAborted()
       return PART
-    })
+    }, WHOLE)
     expect(await fetch(...call(cancel.signal)).then(({ status }) => status, (reason: unknown) => reason)).toBe(expected)
   })
 })
@@ -248,8 +270,23 @@ for (const [engine, launch] of engines) {
       expect(status).toBe(engine === 'WebKit' ? 200 : 206)
     }, 60_000)
 
-    // it drops the whole file by itself, and its caller hands the answer on, which leaves nothing that holds the signal
-    it('stops both downloads, one when it has the part and one by an abort', async () => {
+    // over HTTP/1.1 a browser opens six connections to a server, and a whole file keeps one until all of it is there
+    it('comes to six calls at once', async () => {
+      const statuses = await page.evaluate(async url => {
+        const { wrapped } = globalThis as unknown as Rig
+        const cancel = new AbortController()
+        const enough = setTimeout(() => cancel.abort(), 10_000)
+        const calls = Array.from({ length: 6 }, (_, i) => wrapped(`${url}-${i}`, { headers: { range: 'bytes=4-' }, signal: cancel.signal }).then(({ status }) => status, String))
+        const all = await Promise.all(calls)
+        clearTimeout(enough)
+        cancel.abort()
+        return all
+      }, `${other}/moved/endless-${engine}`)
+      expect(statuses).toEqual(Array(6).fill(206))
+    }, 60_000)
+
+    // its caller hands the answer on, which leaves nothing that holds the signal
+    it('stops both downloads, that of the whole file by itself and that of the part by an abort', async () => {
       const file = `/endless-${engine}`
       await page.evaluate(async url => {
         const { wrapped } = globalThis as unknown as Rig

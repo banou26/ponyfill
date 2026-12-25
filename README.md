@@ -734,7 +734,7 @@ timeout is among them. Everything else is the platform's own class, `instanceof`
 **In Safari a page that asks for a part of a file can get all of it.** Measured 2026-12-25, in a page and in a worker: a
 request with a `Range` to another server, which redirects it. What comes depends on the page's service worker.
 
-| the service worker | Chromium 159 | Firefox 159 | WebKit 26.5, 27.2 (Playwright) |
+| the service worker | Chromium 159 | Firefox 159 | Safari 27.2 on a Mac, 26.5 and 27.2 on an iPhone (simulator) |
 | --- | --- | --- | --- |
 | none, or without a `fetch` handler | the part | the part | the part |
 | has one, which does not answer this request | the part | the part | **the whole file, status 200** |
@@ -750,19 +750,19 @@ import { fetch } from '@banou/ponyfill'
 const rest = await fetch(url, { headers: { range: `bytes=${have}-` } })
 ```
 
-**Where the answer shows that the range was lost, the final address is asked as well,** with the same headers (without
-`Authorization` where that is another server, as on a redirect), and the whole file is dropped as soon as the part is there.
-If the final address cannot be asked twice, or its server knows no ranges, the whole file stands, as it does without this
-package. Only a redirected 200 to a GET with a `Range` leads to that, and only in WebKit. Everything else is the platform's
-own call.
+**Where the answer shows that the range was lost, it is dropped and the final address is asked,** with the same headers
+(without `Authorization` where the first and the final address are on different servers). If that one refuses, since it works
+only once, the first address is asked again, and the whole file is the answer, as it is without this package. Only a
+redirected 200 to a GET with a `Range` leads to that, and only in WebKit. Everything else is the platform's own call.
 
 - **All other headers get lost in the same place,** an `Authorization` or the type of a POST among them, and no answer shows
   it. `XMLHttpRequest` loses them as well. Where they matter, ask the final address yourself.
 - An app that reads many parts of one file asks the first answer's `url` for the others, so that only the first one takes
-  three requests.
+  three requests. That `url` is the final address, though the part says `redirected: false`, since it came without a redirect.
 - A `<video>` plays and jumps as it should: it asks the final address by itself.
-- **With a service worker of its own, an app can prevent all of this from Safari 27 on:** a static route, set in the `install`
-  event, takes requests to other servers past the worker.
+- **With a service worker of its own, an app can prevent most of this from Safari 27 on:** a static route, set in the
+  `install` event, takes requests to other servers past the worker. Those that the app's own server sends on to another one
+  still lose their headers, and Safari 26.5 does not know such routes.
 
   ```js
   event.addRoutes?.([{ condition: { not: { urlPattern: `${location.origin}/*` } }, source: 'network' }])
