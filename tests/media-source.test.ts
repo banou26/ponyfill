@@ -59,6 +59,10 @@ const splitMoofSegments = (buf: Buffer): string[] => {
 
 const AV_SAMPLE_SEGMENTS = splitMoofSegments(readFileSync(AV_SAMPLE_PATH))
 
+// a second of ffmpeg's testsrc at 160x90 by libsvtav1, fragmented
+const AV1_SAMPLE = readFileSync(join(import.meta.dirname, 'fixtures', 'av1.mp4'))
+const AV1_SAMPLE_MIME = 'video/mp4; codecs="av01.0.00M.08"'
+
 const thrownBy = (run: () => unknown) => {
   try { run() } catch (error) { return error }
   throw new Error('expected a throw, and the call returned')
@@ -270,6 +274,49 @@ const makeFakeMedia = (overrides: {
     listenerCount,
   }
 }
+
+describe('AV1 where WebKit says yes to it', () => {
+  const load = async (answer: () => Promise<{ supported: boolean }>, managed = true) => {
+    const decodingInfo = vi.fn(answer)
+    class Native { static isTypeSupported(type: string) { return !type.includes('webm') } }
+    vi.stubGlobal('MediaSource', Native)
+    if (managed) vi.stubGlobal('ManagedMediaSource', Native)
+    vi.stubGlobal('navigator', { mediaCapabilities: { decodingInfo } })
+    vi.resetModules()
+    const { MediaSource } = await import('../src/media-source')
+    return { MediaSource, decodingInfo }
+  }
+
+  it('says no until the machine says that it decodes it', async () => {
+    let resolve = (_: { supported: boolean }) => {}
+    const promise = new Promise<{ supported: boolean }>((done) => { resolve = done })
+    const { MediaSource, decodingInfo } = await load(() => promise)
+    expect(MediaSource.isTypeSupported(AV1_SAMPLE_MIME)).toBe(false)
+    expect(MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401e"')).toBe(true)
+    resolve({ supported: true })
+    await promise
+    expect(MediaSource.isTypeSupported(AV1_SAMPLE_MIME)).toBe(true)
+    // what the browser refuses stays refused
+    expect(MediaSource.isTypeSupported('video/webm; codecs="av01.0.05M.08"')).toBe(false)
+    expect(decodingInfo).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['has no decoder', () => Promise.resolve({ supported: false })],
+    ['gives no answer', () => Promise.reject(new TypeError('no such question'))],
+  ])('keeps to no where the machine %s', async (_, answer) => {
+    const { MediaSource } = await load(answer)
+    await answer().catch(() => {})
+    expect(MediaSource.isTypeSupported(AV1_SAMPLE_MIME)).toBe(false)
+    expect(MediaSource.isTypeSupported('video/mp4; codecs="vp09.00.31.08"')).toBe(true)
+  })
+
+  it('leaves the other engines their own answer, and asks them nothing', async () => {
+    const { MediaSource, decodingInfo } = await load(() => Promise.resolve({ supported: false }), false)
+    expect(MediaSource.isTypeSupported(AV1_SAMPLE_MIME)).toBe(true)
+    expect(decodingInfo).not.toHaveBeenCalled()
+  })
+})
 
 describe('play over HTMLMediaElement', () => {
   afterEach(() => {
@@ -501,6 +548,7 @@ for (const [engine, launch] of engines) {
           const { origin, pathname } = new URL(route.request().url())
           if (origin !== ORIGIN) return route.abort()
           if (pathname === '/media-source.js') return route.fulfill({ contentType: 'text/javascript', body: code })
+          if (pathname === '/av1.mp4') return route.fulfill({ contentType: 'video/mp4', body: AV1_SAMPLE })
           if (pathname === '/av-segments.json') {
             return route.fulfill({
               contentType: 'application/json',
@@ -538,6 +586,25 @@ for (const [engine, launch] of engines) {
         isInstanceOfPonyfill: true,
         state: 'open',
       })
+    }, 60_000)
+
+    // a Mac without an AV1 decoder, as GitHub's are, is where WebKit's own yes is wrong
+    it('says yes to AV1 exactly where a picture of it comes', async () => {
+      const seen = await withPage(async (page, module) => page.evaluate(async ([{ MediaSource: Ponyfill }, type]) => {
+        const video = document.querySelector('video')!
+        const source = new MediaSource()
+        video.src = URL.createObjectURL(source)
+        await new Promise(resolve => { source.addEventListener('sourceopen', resolve, { once: true }) })
+        const bytes = await (await fetch('/av1.mp4')).arrayBuffer()
+        source.addSourceBuffer(type).appendBuffer(bytes)
+        video.play().catch(() => {})
+        const pictures = () => video.getVideoPlaybackQuality().totalVideoFrames
+        for (let waited = 0; waited < 3_000 && !pictures(); waited += 50) await new Promise(resolve => { setTimeout(resolve, 50) })
+        return { native: MediaSource.isTypeSupported(type), says: Ponyfill.isTypeSupported(type), shows: pictures() > 0 }
+      }, [await module(), AV1_SAMPLE_MIME] as const))
+      expect(seen.says, JSON.stringify(seen)).toBe(seen.shows)
+      // only WebKit leaves it to the machine
+      if (engine !== 'WebKit') expect(seen.shows).toBe(true)
     }, 60_000)
 
     it.skipIf(engine !== 'WebKit')('falls back to ManagedMediaSource and opens sourceopen when MediaSource is removed', async () => {

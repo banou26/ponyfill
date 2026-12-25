@@ -531,6 +531,21 @@ no small memory:
   film is 1280x720 through a `ManagedMediaSource` and 720x1280 from its own file. WebKit 26.5 on a Mac does the same
   with `MediaSource`.
 
+**In WebKit, a yes to AV1 is checked first.** WebKit answers `isTypeSupported` and `canPlayType` for what it can read, so
+it says yes to AV1 on a machine that cannot decode it, and then no picture comes and no error: a stream stays at
+`readyState` 1. Only `decodingInfo` tells the truth, and not at once. Measured 2026-12-25, two seconds of AV1 in an mp4:
+
+| | AV1 decoder | `isTypeSupported` | `decodingInfo` | pictures |
+| --- | --- | --- | --- | --- |
+| Safari 27.2 and WebKit 26.5, macOS 26.7, M1 (virtual) | no | **`true`** | no | 0 of 60 |
+| Safari on an iPhone 17 (iOS 26.5, simulator) | no | **`true`** | no | 0 of 60 |
+| Safari on an iPad A16 (iPadOS 26.5, simulator) | no | `false` | no | - |
+| WebKit 26.5, macOS 27.2, M6 | yes | `true` | yes | 60 of 60 |
+
+So where `ManagedMediaSource` exists, which is WebKit alone, `decodingInfo` is asked once as the module loads, and
+`isTypeSupported` says no to AV1 until it said yes. That took 1 to 8 ms, and 0.2 s where nothing had asked it before. It is
+not asked about anything else: it says no to `video/webm; codecs="vp9"`, which plays.
+
 Reads `globalThis.MediaSource ?? globalThis.ManagedMediaSource` dynamically on each call so test
 stubs and runtime codec filters still apply. Where neither global exists, `isTypeSupported()` returns
 `false` and `new MediaSource()` throws `NotSupportedError`. Because resolution is dynamic,

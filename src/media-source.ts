@@ -13,13 +13,23 @@ const native = (): NativeMediaSourceConstructor | undefined => {
   return scope.MediaSource ?? scope.ManagedMediaSource
 }
 
+// Only WebKit has `ManagedMediaSource`, and only its yes to AV1 has to be checked (see "AV1 in WebKit" below).
+let av1Plays = !('ManagedMediaSource' in globalThis)
+if (!av1Plays) {
+  navigator.mediaCapabilities?.decodingInfo({
+    type: 'media-source',
+    video: { contentType: 'video/mp4; codecs="av01.0.05M.08"', width: 1280, height: 720, bitrate: 2_000_000, framerate: 30 },
+  }).then(({ supported }) => { av1Plays = supported }, () => {})
+}
+
 class MediaSourcePonyfill {
   // set, and not left to a declaration: a consumer's minifier renames the class, and `name` went with it
   static { Object.defineProperty(this, 'name', { value: 'MediaSource' }) }
 
   static isTypeSupported(type: string): boolean {
     const Ctor = native()
-    return typeof Ctor?.isTypeSupported === 'function' ? Ctor.isTypeSupported(type) : false
+    if (typeof Ctor?.isTypeSupported !== 'function') return false
+    return Ctor.isTypeSupported(type) && (av1Plays || !type.includes('av01.'))
   }
 
   static get canConstructInDedicatedWorker(): boolean {
@@ -69,6 +79,28 @@ class MediaSourcePonyfill {
  * `<source>`) before assigning the source, or `sourceopen` does not fire and nothing says so; that
  * stays on the caller that owns the media element, and `'streaming' in source` detects when a
  * `ManagedMediaSource` was returned. How it behaves from then on is in the README.
+ *
+ * ## AV1 in WebKit
+ *
+ * WebKit answers `isTypeSupported` and `canPlayType` for what it can read, so it says yes to AV1 on a
+ * machine that cannot decode it. No picture comes then: a stream stays at `readyState` 1 without an
+ * error, a file ends in `MediaError` 3. `decodingInfo` tells the truth, but not at once.
+ *
+ * 2026-12-25, two seconds of AV1 at 640x360 in an mp4, as a file and as a stream, H.264 and VP9 beside
+ * it as controls:
+ *
+ * | | AV1 decoder | `isTypeSupported` | `canPlayType` | `decodingInfo` | pictures |
+ * | --- | --- | --- | --- | --- | --- |
+ * | Safari 27.2, macOS 26.7, M1 (virtual) | no | `true` | `probably` | no | 0 of 60 |
+ * | WebKit 26.5 (Playwright), the same Mac | no | `true` | `probably` | no | 0 of 60 |
+ * | Safari on an iPhone 17 (iOS 26.5, simulator) | no | `true` | `probably` | no | 0 of 60 |
+ * | Safari on an iPad A16 (iPadOS 26.5, simulator) | no | `false` | empty | no | - |
+ * | WebKit 26.5 (Playwright), macOS 27.2, M6 | yes | `true` | `probably` | yes | 60 of 60 |
+ * | Chrome 159, Chromium 151, Firefox 153, the M1 Mac | - | `true` | `probably` | yes | 60 of 60 |
+ *
+ * So in WebKit `decodingInfo` is asked once, as this module loads, and `isTypeSupported` says no to
+ * AV1 until it said yes, which took 1 to 8 ms, and 0.2 s where nothing had asked it before (Safari
+ * 27.2). It is asked about AV1 alone, since it says no to `video/webm; codecs="vp9"`, which plays.
  *
  * ## The pick
  *
