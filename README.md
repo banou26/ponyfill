@@ -644,6 +644,9 @@ Measured 2026-12-23 with Safari in the simulators of Xcode 26.6:
 - `requestPictureInPicture()` opens only inside the tap itself. After waiting for another video's `loadedmetadata` it
   is a `NotAllowedError`.
 
+A video in picture in picture is not in full screen, although `webkitDisplayingFullscreen` is `true` there too (iPadOS
+27.2, 2026-12-25), so `fullscreenElement` and `exitFullscreen` leave out what `webkitPresentationMode` calls that.
+
 When `document.fullscreenEnabled || document.webkitFullscreenEnabled` is true, `requestFullscreen`
 calls `element.requestFullscreen` (or `webkitRequestFullscreen`) synchronously and falls back to the
 video APIs if that rejects or throws on a `<video>`; non-video elements without document fullscreen

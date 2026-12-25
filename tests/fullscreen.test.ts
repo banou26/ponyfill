@@ -223,6 +223,20 @@ describe('requestFullscreen and exitFullscreen', () => {
     expect(fullscreenEnabled(enabledDoc, null)).toBe(true)
   })
 
+  it('does not count a video in picture in picture, where webkitDisplayingFullscreen is true as well', async () => {
+    const closed: string[] = []
+    const doc = makeDoc({ fullscreenEnabled: true, exitFullscreen: async () => { closed.push('full screen') } })
+    const video = {
+      ownerDocument: doc,
+      webkitPresentationMode: 'picture-in-picture',
+      webkitDisplayingFullscreen: true,
+      webkitExitFullscreen: () => { closed.push('picture in picture') },
+    } as unknown as HTMLVideoElement
+    expect(fullscreenElement(doc, video)).toBe(null)
+    await exitFullscreen(doc, video)
+    expect(closed).toEqual(['full screen'])
+  })
+
   it('finds and exits an untracked shadow-DOM fallbackElement in fullscreenElement and exitFullscreen', async () => {
     const container = {} as Element
     const shadowVideo = {

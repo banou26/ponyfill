@@ -37,7 +37,7 @@
  * per-document `WeakRef` or `fallbackElement`. `fullscreenEnabled(doc, element?)`
  * checks document support or whether `element` supports WebKit `<video>` fullscreen, and
  * `fullscreenElement(doc, fallbackElement?)` returns the active document or WebKit video fullscreen
- * element.
+ * element, never one in picture in picture.
  */
 
 type WebKitPresentationMode = 'inline' | 'fullscreen' | 'picture-in-picture'
@@ -70,8 +70,10 @@ const trackWebKitVideo = (doc: Document | undefined, video: WebKitVideoElement) 
   if (doc) webkitFullscreenVideos.set(doc, new WeakRef(video))
 }
 
+// `webkitDisplayingFullscreen` is true in picture in picture as well
 const isWebKitVideoFullscreen = (video: WebKitVideoElement) =>
-  video.webkitPresentationMode === 'fullscreen' || video.webkitDisplayingFullscreen === true
+  video.webkitPresentationMode !== 'picture-in-picture'
+  && (video.webkitPresentationMode === 'fullscreen' || video.webkitDisplayingFullscreen === true)
 
 const supportsWebKitVideoFullscreen = (video: WebKitVideoElement): boolean => {
   if (
