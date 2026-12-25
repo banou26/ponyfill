@@ -638,11 +638,27 @@ Measured 2026-12-23 with Safari in the simulators of Xcode 26.6:
 - On the iPhone only the `<video>` is shown, without the page around it. The lines of a text track made with
   `addTextTrack` come along, a CSS transform does not, and full screen ends when the element leaves the page.
 - `webkitSupportsFullscreen` is `false` there until the metadata has come. Entering and leaving:
-  `webkitpresentationmodechanged`, `webkitbeginfullscreen`, `webkitpresentationmodechanged`, `webkitendfullscreen`,
-  and then a `pause` of the browser's own.
+  `webkitpresentationmodechanged`, `webkitbeginfullscreen`, `webkitpresentationmodechanged`, `webkitendfullscreen`.
 - On the iPad, Safari lays two buttons of its own over the page after a touch, at 20,32 and 80,32, each 60x47 px.
 - `requestPictureInPicture()` opens only inside the tap itself. After waiting for another video's `loadedmetadata` it
   is a `NotAllowedError`.
+
+Measured 2026-12-25 with Safari in the simulators of Xcode 26.5 and 27.2: Apple's own player, which an iPhone opens
+for every video in full screen and an iPad for `video.requestFullscreen()`, pauses a playing video as it is closed.
+The `pause` came, in ms from `webkitendfullscreen`:
+
+| Closed by | iPhone 17 (iOS 26.5) | iPhone 17 (iOS 27.2) | iPad A16 (iPadOS 27.2) |
+| --- | --- | --- | --- |
+| its X | -28 to -1 | -4 to 0 | -1 to 0 |
+| its X, if the video is started again at once | and 554 to 673 | and 591 to 781 | and 619 to 674 |
+| a swipe | 299 to 397 | 372 to 540 | 403 to 624 |
+| the page | 455 to 546 | 534 to 638, once 2788 | 548 to 826 |
+
+So after `requestFullscreen(video)` a video that plays as this player is closed plays on in the page, as it does
+everywhere else: 18 times of 18 after the X, 9 of 9 after a swipe, 6 of 6 when the page closed it. It stays paused
+when it was paused in there or has ended, when the page pauses it before or in its own `webkitendfullscreen` listener,
+when its tab was left (which closes the player too), and when it may play only in that player (an iPhone's `<video>`
+without `playsinline`), since `play()` would open it again.
 
 A video in picture in picture is not in full screen, although `webkitDisplayingFullscreen` is `true` there too (iPadOS
 27.2, 2026-12-25), so `fullscreenElement` and `exitFullscreen` leave out what `webkitPresentationMode` calls that.

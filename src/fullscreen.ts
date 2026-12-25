@@ -25,6 +25,14 @@
  * Entering video fullscreen via those methods does not populate `document.fullscreenElement`, so
  * `document.exitFullscreen()` rejects instead of leaving fullscreen.
  *
+ * 2026-12-25, Safari in the simulators of an iPhone 17 (iOS 26.5 and 27.2) and an iPad A16 (iPadOS
+ * 27.2), where `video.requestFullscreen()` opens the same player of Apple's: closing it pauses a
+ * playing video. Its X does so 0 to 28 ms before `webkitendfullscreen` and, if the video is started
+ * again right then, once more 554 to 781 ms after it. A swipe does 299 to 624 ms after it, and the page
+ * 455 to 826 ms, once 2788 ms on a busy machine. Full screen that goes on as picture in picture sends
+ * `webkitendfullscreen` without a pause, `webkitDisplayingFullscreen` stays `true` there, and the end
+ * of picture in picture sends no `webkitendfullscreen`.
+ *
  * ## The pick
  *
  * `requestFullscreen(element, options?)` calls `element.requestFullscreen` (or
@@ -38,6 +46,12 @@
  * checks document support or whether `element` supports WebKit `<video>` fullscreen, and
  * `fullscreenElement(doc, fallbackElement?)` returns the active document or WebKit video fullscreen
  * element, never one in picture in picture.
+ *
+ * A video that `requestFullscreen` showed in Apple's player plays on after it was closed, as it does
+ * everywhere else. It stays paused when it was paused in there or has ended, when the page pauses it
+ * before or in its own `webkitendfullscreen` listener, when its tab was left (which closes the player
+ * too), and when it may play only in that player (an iPhone's `<video>` without `playsinline`), since
+ * `play()` would open it again.
  */
 
 type WebKitPresentationMode = 'inline' | 'fullscreen' | 'picture-in-picture'
@@ -52,13 +66,12 @@ type WebKitFullscreenElement = Element & {
   webkitRequestFullscreen?: () => Promise<void> | void
 }
 
-type WebKitVideoElement = Element & {
+type WebKitVideoElement = HTMLVideoElement & {
   webkitPresentationMode?: WebKitPresentationMode
   webkitSupportsPresentationMode?: (mode: WebKitPresentationMode) => boolean
   webkitSetPresentationMode?: (mode: WebKitPresentationMode) => void
   webkitDisplayingFullscreen?: boolean
   webkitSupportsFullscreen?: boolean
-  readyState?: number
   webkitEnterFullscreen?: () => void
   webkitExitFullscreen?: () => void
 }
@@ -74,6 +87,43 @@ const trackWebKitVideo = (doc: Document | undefined, video: WebKitVideoElement) 
 const isWebKitVideoFullscreen = (video: WebKitVideoElement) =>
   video.webkitPresentationMode !== 'picture-in-picture'
   && (video.webkitPresentationMode === 'fullscreen' || video.webkitDisplayingFullscreen === true)
+
+const playingOn = new WeakSet<WebKitVideoElement>()
+// those that the page itself closes, already paused
+const leftPaused = new WeakSet<WebKitVideoElement>()
+
+/**
+ * Has a video play on after Apple's player around it was closed. That pauses it, the X right before
+ * `webkitendfullscreen`, and the end of every closing once more, 0.3 s or later after it.
+ */
+const playOn = (video: WebKitVideoElement) => {
+  if (playingOn.has(video)) return
+  playingOn.add(video)
+  let paused = -Infinity
+  let closed = -Infinity
+  const play = () => {
+    // WebKit closes the player of a tab that is left, too
+    if (!video.isConnected || video.ownerDocument.hidden || video.ended) return
+    // would open the player again
+    if (video.webkitSupportsPresentationMode?.('inline') === false) return
+    video.play().catch(() => {})
+  }
+  video.addEventListener('pause', ({ timeStamp }) => {
+    paused = timeStamp
+    const since = timeStamp - closed
+    closed = -Infinity
+    // sooner it is the page's own, and later the viewer's
+    if (since > 200 && since < 3000) play()
+  })
+  video.addEventListener('webkitendfullscreen', ({ timeStamp }) => {
+    const byX = !leftPaused.delete(video) && timeStamp - paused < 300
+    // it goes on in picture in picture, or was paused before
+    if (video.webkitDisplayingFullscreen || video.paused && !byX) return
+    closed = timeStamp
+    if (video.paused) play()
+  // before the page's own listeners, whose `pause()` would do nothing yet
+  }, true)
+}
 
 const supportsWebKitVideoFullscreen = (video: WebKitVideoElement): boolean => {
   if (
@@ -184,9 +234,11 @@ export const fullscreenElement = (doc: Document, fallbackElement?: Element | nul
 /**
  * Requests fullscreen for `element`, falling back to WebKit's `<video>` presentation/fullscreen APIs
  * when document fullscreen is disabled (iPhone Safari) or the container request is rejected on a video.
+ * A video that plays as Apple's player around it is closed plays on in the page.
  * Not marked `async` so WebKit fallback methods run synchronously inside the user's activation turn.
  */
 export const requestFullscreen = (element: Element, options?: FullscreenOptions): Promise<void> => {
+  if ('webkitEnterFullscreen' in element) playOn(element as WebKitVideoElement)
   const doc = (element.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined)) as WebKitDocument | undefined
 
   if (doc && (doc.fullscreenEnabled || doc.webkitFullscreenEnabled)) {
@@ -224,6 +276,8 @@ export const exitFullscreen = (doc: Document, fallbackElement?: Element | null):
 
   const video = findWebKitFullscreenVideo(doc, fallbackElement)
   if (video) {
+    // a call that WebKit ignores, as while the player opens, must not leave a mark on a playing one
+    if (video.paused) leftPaused.add(video)
     const exitVideo = video.webkitExitFullscreen
     if (video.webkitPresentationMode === 'fullscreen' && typeof video.webkitSetPresentationMode === 'function') {
       try {

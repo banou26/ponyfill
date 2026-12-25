@@ -60,6 +60,7 @@ describe('requestFullscreen and exitFullscreen', () => {
     let displaying = false
     const video = {
       ownerDocument: doc,
+      addEventListener() {},
       get webkitDisplayingFullscreen() { return displaying },
       webkitEnterFullscreen() {
         if (this !== video) throw new TypeError('Illegal invocation')
@@ -91,6 +92,7 @@ describe('requestFullscreen and exitFullscreen', () => {
     let exited = false
     const shadowVideo = {
       ownerDocument: doc,
+      addEventListener() {},
       get webkitDisplayingFullscreen() { return displaying },
       webkitEnterFullscreen() { displaying = true },
       webkitExitFullscreen() { exited = true; displaying = false },
@@ -107,6 +109,7 @@ describe('requestFullscreen and exitFullscreen', () => {
     let mode: 'inline' | 'fullscreen' = 'inline'
     const supportedVideo = {
       ownerDocument: doc,
+      addEventListener() {},
       get webkitPresentationMode() { return mode },
       webkitSupportsPresentationMode: (m: string) => m === 'fullscreen',
       webkitSetPresentationMode(next: 'inline' | 'fullscreen') {
@@ -124,6 +127,7 @@ describe('requestFullscreen and exitFullscreen', () => {
     const fallbackCalls: string[] = []
     const unsupportedVideo = {
       ownerDocument: doc,
+      addEventListener() {},
       webkitPresentationMode: 'inline',
       webkitSupportsPresentationMode: () => false,
       webkitSetPresentationMode(next: string) { fallbackCalls.push(`pres:${next}`) },
@@ -139,6 +143,7 @@ describe('requestFullscreen and exitFullscreen', () => {
     const calls: string[] = []
     const video = {
       ownerDocument: doc,
+      addEventListener() {},
       requestFullscreen() { return Promise.reject(new DOMException('denied', 'NotAllowedError')) },
       webkitEnterFullscreen() { calls.push('fallback') },
     } as unknown as HTMLVideoElement
@@ -158,6 +163,7 @@ describe('requestFullscreen and exitFullscreen', () => {
     const doc = makeDoc({ fullscreenEnabled: false })
     const video = {
       ownerDocument: doc,
+      addEventListener() {},
       webkitEnterFullscreen() {
         throw new DOMException('InvalidStateError', 'InvalidStateError')
       },
@@ -262,6 +268,131 @@ describe('requestFullscreen and exitFullscreen', () => {
   })
 })
 
+describe('a video in the player of an iPhone', () => {
+  /** A playing video that was opened there. What happens to it is told as its events do, with their times in ms. */
+  const open = async ({ inline = true, pad = false, modes = true } = {}) => {
+    let mode = 'inline'
+    const doc = makeDoc({ fullscreenEnabled: pad })
+    const enter = () => { mode = 'fullscreen' }
+    const video = Object.assign(new EventTarget(), {
+      ownerDocument: doc,
+      isConnected: true,
+      paused: false,
+      ended: false,
+      plays: 0,
+      play: () => {
+        video.plays++
+        video.paused = false
+        return Promise.reject(new DOMException('refused', 'NotAllowedError'))
+      },
+      webkitEnterFullscreen: enter,
+      webkitSupportsPresentationMode: modes ? (asked: string) => asked !== 'inline' || inline : undefined,
+      webkitSetPresentationMode: modes ? (next: string) => { mode = next } : undefined,
+      ...pad && { requestFullscreen: () => Promise.resolve(enter()) },
+    })
+    Object.defineProperty(video, 'webkitPresentationMode', { get: () => modes ? mode : undefined })
+    Object.defineProperty(video, 'webkitDisplayingFullscreen', { get: () => mode !== 'inline' })
+    const tell = (type: string, timeStamp: number) => {
+      video.dispatchEvent(Object.defineProperty(new Event(type), 'timeStamp', { value: timeStamp }))
+      return video.paused ? 'paused' : 'plays'
+    }
+    const element = video as unknown as HTMLVideoElement
+    await requestFullscreen(element)
+    return {
+      doc,
+      video,
+      element,
+      pause: (at: number) => {
+        video.paused = true
+        return tell('pause', at)
+      },
+      close: (at: number, to = 'inline') => {
+        mode = to
+        return tell('webkitendfullscreen', at)
+      },
+    }
+  }
+
+  it.each([
+    ['an iPhone', {}],
+    ['an iPad', { pad: true }],
+    ['a WebKit without presentation modes', { modes: false }],
+  ])('plays on after the X, which pauses it before and after: %s', async (_, options) => {
+    const { video, element, pause, close } = await open(options)
+    expect(pause(1000)).toBe('paused')
+    expect(close(1104)).toBe('plays')
+    expect(pause(1886)).toBe('plays')
+    expect(pause(2100), 'the next pause is the viewer\'s').toBe('paused')
+    await requestFullscreen(element)
+    video.paused = false
+    pause(5000)
+    close(5000)
+    expect(video.plays, 'once more, in full screen again').toBe(3)
+  })
+
+  it('plays on after a swipe and after the page closed it, which pause it only afterwards, on a busy phone much later', async () => {
+    const { doc, video, element, pause, close } = await open()
+    expect(close(1000)).toBe('plays')
+    expect(video.plays).toBe(0)
+    expect(pause(1299)).toBe('plays')
+    await requestFullscreen(element)
+    await exitFullscreen(doc, element)
+    expect(close(5000)).toBe('plays')
+    expect(pause(7788)).toBe('plays')
+  })
+
+  it('plays on after the X although WebKit ignored that the page closed it earlier, as it does while the player opens', async () => {
+    const { doc, video, element, pause, close } = await open()
+    video.webkitSetPresentationMode = () => {}
+    await exitFullscreen(doc, element)
+    pause(5000)
+    expect(close(5001)).toBe('plays')
+  })
+
+  it('stays paused when the viewer paused it in there, or pauses it later', async () => {
+    const { video, pause, close } = await open()
+    pause(1000)
+    expect(close(2000)).toBe('paused')
+    video.paused = false
+    expect(pause(2500), 'played and paused again right after').toBe('paused')
+    video.paused = false
+    close(5000)
+    expect(pause(9000)).toBe('paused')
+  })
+
+  it('stays paused when the page itself pauses it as it closes full screen', async () => {
+    const { doc, video, element, pause, close } = await open()
+    await requestFullscreen(element)
+    pause(1000)
+    await exitFullscreen(doc, element)
+    expect(close(1001), 'however often it was opened').toBe('paused')
+    video.paused = false
+    close(5000)
+    expect(pause(5001)).toBe('paused')
+    video.paused = false
+    pause(9000)
+    expect(close(9001), 'and an X after that is an X').toBe('plays')
+  })
+
+  it.each([
+    ['has ended', { ended: true }, {}],
+    ['left the page', { isConnected: false }, {}],
+    ['is in a tab that was left, which closes the player too', { ownerDocument: makeDoc({ hidden: true }) }, {}],
+    ['may play only in there, which would open it again', {}, { inline: false }],
+  ])('stays paused when it %s', async (_, state, options) => {
+    const { video, pause, close } = await open(options)
+    Object.assign(video, state)
+    pause(1000)
+    expect(close(1100)).toBe('paused')
+  })
+
+  it('can be paused at once when it goes on as picture in picture', async () => {
+    const { pause, close } = await open()
+    expect(close(1000, 'picture-in-picture')).toBe('plays')
+    expect(pause(1500)).toBe('paused')
+  })
+})
+
 const built = build({
   root: join(import.meta.dirname, '..'),
   logLevel: 'silent',
@@ -332,6 +463,37 @@ for (const [engine, launch] of engines) {
 
         await page.evaluate(() => (window as unknown as { __exitFs: () => Promise<void> }).__exitFs())
         expect(await page.evaluate(() => document.fullscreenElement)).toBeNull()
+      } finally {
+        await page.close()
+      }
+    }, 60_000)
+
+    it('leaves a video paused that the page pauses in its own webkitendfullscreen listener, after the X too', async () => {
+      const page = await browser.newPage()
+      try {
+        await page.route('**/*', route => new URL(route.request().url()).pathname === '/fullscreen.js'
+          ? route.fulfill({ contentType: 'text/javascript', body: code })
+          : route.fulfill({ contentType: 'text/html', body: '<!doctype html><video></video>' }))
+        await page.goto(`${ORIGIN}/`)
+        const mod = await page.evaluateHandle('import(\'/fullscreen.js\')') as JSHandle<Module>
+        const seen = await page.evaluate(async ({ requestFullscreen: req }) => {
+          const video = document.querySelector('video')!
+          let paused = false
+          let plays = 0
+          Object.defineProperties(video, {
+            paused: { get: () => paused },
+            play: { value: async () => { plays++; paused = false } },
+            requestFullscreen: { value: undefined },
+            webkitDisplayingFullscreen: { value: false },
+            webkitEnterFullscreen: { value: () => {} },
+          })
+          video.addEventListener('webkitendfullscreen', () => { paused = true })
+          await req(video)
+          paused = true
+          for (const type of ['pause', 'webkitendfullscreen']) video.dispatchEvent(new Event(type))
+          return { paused, plays }
+        }, mod)
+        expect(seen).toEqual({ paused: true, plays: 1 })
       } finally {
         await page.close()
       }
