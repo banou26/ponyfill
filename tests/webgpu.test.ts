@@ -104,11 +104,16 @@ describe('an awaited answer of the card', () => {
 it('makes any browser but Firefox look with a question, never with a submission', async () => {
   vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36' })
   const submit = vi.fn()
-  const asked = vi.fn(() => Promise.reject(new Error('the graphics process ended')))
+  let questions = 0
+  // no vi.fn(), which would handle the refusal
+  const onSubmittedWorkDone = () => {
+    questions++
+    return Promise.reject(new Error('the graphics process ended'))
+  }
   const buffer = { mapAsync: () => new Promise<void>(resolve => { setTimeout(resolve, 20) }) } as unknown as GPUBuffer
-  await mapAsync(buffer, { submit, onSubmittedWorkDone: asked } as unknown as GPUQueue, 1)
+  await mapAsync(buffer, { submit, onSubmittedWorkDone } as unknown as GPUQueue, 1)
   vi.unstubAllGlobals()
-  expect(asked).toHaveBeenCalled()
+  expect(questions).toBeGreaterThan(0)
   expect(submit).not.toHaveBeenCalled()
 })
 
