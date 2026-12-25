@@ -729,6 +729,45 @@ const response = await fetch(url, { signal: AbortSignal.any([cancel, AbortSignal
 sources can abort. So a signal joined with one that lives as long as the page stays that long too, unless a
 timeout is among them. Everything else is the platform's own class, `instanceof` included.
 
+### `fetch`
+
+**In Safari a page that asks for a part of a file can get all of it.** Measured 2026-12-25, in a page and in a worker: a
+request with a `Range` to another server, which redirects it. What comes depends on the page's service worker.
+
+| the service worker | Chromium 159 | Firefox 159 | WebKit 26.5, 27.2 (Playwright) |
+| --- | --- | --- | --- |
+| none, or without a `fetch` handler | the part | the part | the part |
+| has one, which does not answer this request | the part | the part | **the whole file, status 200** |
+| has one, which answers with `fetch(event.request)` | the part | not measured | the part |
+
+After a redirect WebKit puts back the headers it has saved, and on this way it has saved none. So a download that was cut
+off begins again from its start. By its source it is so since Safari 13.1, and
+[a repair is proposed](https://github.com/WebKit/WebKit/pull/86348).
+
+```ts
+import { fetch } from '@banou/ponyfill'
+
+const rest = await fetch(url, { headers: { range: `bytes=${have}-` } })
+```
+
+**Where the answer shows that the range was lost, the final address is asked as well,** with the same headers (without
+`Authorization` where that is another server, as on a redirect), and the whole file is dropped as soon as the part is there.
+If the final address cannot be asked twice, or its server knows no ranges, the whole file stands, as it does without this
+package. Only a redirected 200 to a GET with a `Range` leads to that, and only in WebKit. Everything else is the platform's
+own call.
+
+- **All other headers get lost in the same place,** an `Authorization` or the type of a POST among them, and no answer shows
+  it. `XMLHttpRequest` loses them as well. Where they matter, ask the final address yourself.
+- An app that reads many parts of one file asks the first answer's `url` for the others, so that only the first one takes
+  three requests.
+- A `<video>` plays and jumps as it should: it asks the final address by itself.
+- **With a service worker of its own, an app can prevent all of this from Safari 27 on:** a static route, set in the `install`
+  event, takes requests to other servers past the worker.
+
+  ```js
+  event.addRoutes?.([{ condition: { not: { urlPattern: `${location.origin}/*` } }, source: 'network' }])
+  ```
+
 ### `mapAsync`, `onSubmittedWorkDone`
 
 `GPUBuffer.mapAsync()` and `GPUQueue.onSubmittedWorkDone()`, answered as soon as the graphics card is done,

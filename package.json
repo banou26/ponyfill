@@ -66,6 +66,11 @@
       "import": "./build/abort-signal.js",
       "require": "./build/abort-signal.cjs"
     },
+    "./fetch": {
+      "types": "./build/fetch.d.ts",
+      "import": "./build/fetch.js",
+      "require": "./build/fetch.cjs"
+    },
     "./webgpu": {
       "types": "./build/webgpu.d.ts",
       "import": "./build/webgpu.js",

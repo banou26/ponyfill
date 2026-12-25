@@ -4,22 +4,14 @@ import type { Browser, JSHandle } from 'playwright-core'
 
 import { getEventListeners } from 'node:events'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
-import { build } from 'vite-plus'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
 import * as Entry from '../src/abort-signal'
 import * as Root from '../src/index'
+import { built } from './built'
 import { engines } from './engines'
 
 const { AbortSignal } = Entry
-
-const built = build({ root: join(import.meta.dirname, '..'), logLevel: 'silent', build: { write: false } }).then(outputs => {
-  const files = [outputs].flat().flatMap(output => 'output' in output ? output.output : [])
-  const file = files.find(({ fileName }) => fileName === 'abort-signal.js')
-  if (file?.type !== 'chunk') throw new Error('the build made no abort-signal.js')
-  return file.code
-})
 
 describe('AbortSignal', () => {
   afterEach(() => { vi.unstubAllGlobals() })
@@ -69,9 +61,9 @@ let server: Server
 let origin: string
 
 beforeAll(async () => {
-  const code = await built
+  const modules = await built
   server = createServer(({ url }, response) => {
-    if (url === '/abort-signal.js') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(code)
+    if (modules.has(url!)) return response.writeHead(200, { 'content-type': 'text/javascript' }).end(modules.get(url!))
     if (!url!.startsWith('/download/')) return response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html>')
     running.set(url!, true)
     response.writeHead(200, { 'content-type': 'application/octet-stream' })

@@ -1,12 +1,6 @@
-type Native = typeof globalThis.AbortSignal
+import { isWebKit } from './webkit'
 
-// a worker has no `vendor`, and there only WebKit says AppleWebKit without Chrome
-const isWebKit = (): boolean => {
-  const { vendor, userAgent = '' } = (globalThis.navigator ?? {}) as Partial<Navigator>
-  return vendor === undefined
-    ? userAgent.includes('AppleWebKit/') && !userAgent.includes('Chrome/')
-    : vendor === 'Apple Computer, Inc.'
-}
+type Native = typeof globalThis.AbortSignal
 
 const any = (signals: Iterable<AbortSignal>): AbortSignal => {
   const joined = globalThis.AbortSignal.any(Array.from(signals))
