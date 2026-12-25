@@ -26,10 +26,14 @@ it('is exported from its own entry only', () => {
 })
 
 describe('an awaited answer of the card', () => {
-  beforeEach(() => { vi.useFakeTimers() })
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0' })
+  })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -96,6 +100,18 @@ describe('an awaited answer of the card', () => {
   })
 })
 
+// an empty submission stays in line behind the running work there, and too many stop the whole browser's graphics
+it('makes any browser but Firefox look with a question, never with a submission', async () => {
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36' })
+  const submit = vi.fn()
+  const asked = vi.fn(() => Promise.reject(new Error('the graphics process ended')))
+  const buffer = { mapAsync: () => new Promise<void>(resolve => { setTimeout(resolve, 20) }) } as unknown as GPUBuffer
+  await mapAsync(buffer, { submit, onSubmittedWorkDone: asked } as unknown as GPUQueue, 1)
+  vi.unstubAllGlobals()
+  expect(asked).toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+})
+
 /** Firefox reads these once, when it starts, and Playwright would set them only after that. */
 const PREFERENCES = {
   'media.volume_scale': '0.0', 'dom.webgpu.enabled': true, 'dom.webgpu.allow-in-parent': true, 'gfx.webgpu.ignore-blocklist': true,
@@ -105,14 +121,12 @@ const launchFirefox = async () => {
   const profile = mkdtempSync(join(tmpdir(), 'ponyfill-firefox-'))
   const lines = Object.entries(PREFERENCES).map(([name, value]) => `user_pref('${name}', ${JSON.stringify(value)});\n`)
   writeFileSync(join(profile, 'user.js'), lines.join(''))
-  const context = await firefox.launchPersistentContext(profile, { executablePath: process.env.FIREFOX_PATH })
-  return {
-    newPage: () => context.newPage(),
-    close: async () => {
-      await context.close()
-      rmSync(profile, { recursive: true, force: true })
-    },
-  }
+  const forget = () => { rmSync(profile, { recursive: true, force: true }) }
+  const context = await firefox.launchPersistentContext(profile, { executablePath: process.env.FIREFOX_PATH }).catch((error: unknown) => {
+    forget()
+    throw error
+  })
+  return { newPage: () => context.newPage(), close: () => context.close().then(forget) }
 }
 
 /** How many ms the card takes to answer a tiny question, asked in both ways: the median of each. Runs in the page. */

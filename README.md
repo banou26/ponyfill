@@ -695,6 +695,43 @@ const response = await fetch(url, { signal: AbortSignal.any([cancel, AbortSignal
 sources can abort. So a signal joined with one that lives as long as the page stays that long too, unless a
 timeout is among them. Everything else is the platform's own class, `instanceof` included.
 
+### `mapAsync`, `onSubmittedWorkDone`
+
+`GPUBuffer.mapAsync()` and `GPUQueue.onSubmittedWorkDone()`, answered as soon as the graphics card is done,
+from `@banou/ponyfill/webgpu`. A buffer does not say which device it belongs to, so its queue comes second.
+
+```ts
+import { mapAsync, onSubmittedWorkDone } from '@banou/ponyfill/webgpu'
+
+await mapAsync(buffer, device.queue, GPUMapMode.READ)
+await onSubmittedWorkDone(device.queue)
+```
+
+Measured 2026-12-25: milliseconds from a submission until its result is mapped, without and with the
+ponyfill, in turns within one page, for three questions that keep a card busy for ever longer.
+
+| | tiny | longer | long |
+| --- | --- | --- | --- |
+| Firefox 161, Linux, Radeon 890M | **100**, 2 | **101**, 35 | **303**, 190 |
+| Firefox 153, macOS | **104**, 2 | **102**, 22 | **208**, 120 |
+| Firefox 164 (Nightly), macOS | 0, 0 | 15, 15 | 113, 113 |
+| Chrome 158, Linux, Radeon 890M | 3.0, 1.8 | 28, 28 | 224, 226 |
+| Chromium 151, macOS | 0.4, 0.4 | 8, 8 | 71, 71 |
+| WebKit 26.5, macOS | 1, 1 | 16, 16 | 114, 115 |
+
+Firefox up to 163 looks whether the card is done when something is submitted, and otherwise ten times a
+second. Firefox 164 waits on a thread of its own instead (bug 1870699). Chromium looks when a message for the
+card arrives, 2 ms after the last one, and then every millisecond. Windows and phones were not measured.
+
+**While an answer is awaited, the browser is made to look:** a millisecond after the latest wait began, and then
+each time after another tenth of the time waited, with one timer for all waits of a queue. In Firefox that takes
+an empty submission. Elsewhere it is another `onSubmittedWorkDone()`, since in Chromium many empty submissions
+behind a long job stop the graphics process of the whole browser until the job is done (from 64 on macOS, where
+it was measured, and from 32 on Windows by its source).
+
+Take both functions from here when the order of their answers matters: in WebKit the platform's own
+`onSubmittedWorkDone()` can overtake this `mapAsync`.
+
 ### `open`
 
 `window.open()`, whose window stays the opener's on a phone that has the opened website installed.
