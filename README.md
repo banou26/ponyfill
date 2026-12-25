@@ -805,6 +805,13 @@ With Safari in the iPhone 17 simulator (iOS 26.5), 2026-12-23:
 - An element that a script has focused matches `:focus-visible`, also when a finger came last.
 - In a private tab `navigator.storage.getDirectory()` rejects with an `UnknownError`, while IndexedDB opens.
 
+With Playwright's WebKit on macOS 27.2, 2026-12-25:
+
+- A worker that posts itself the next message at the end of each one gets no timer at all until it stops: 2 beats of a
+  `setInterval` of 50 ms in 2 s of such steps, and 41 or more in Chromium and Firefox. Ten times a second such a loop has
+  to wait for a `setTimeout` of 0 instead. `scheduler.postTask` is no way out: it holds timers back in Firefox, and
+  WebKit has none.
+
 ## Adding to it
 
 If you hit something that behaves differently between engines, or differently from its own
