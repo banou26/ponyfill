@@ -698,6 +698,35 @@ is called on one that plays, and on any other `muted` is turned over and back, w
 - A press inside a frame counts for the page in Chrome and Firefox. Here it does not, since the page does not see it.
 - A silent video with `autoplay` that waits on an iPhone until it is in view no longer waits after that press (by WebKit's source).
 
+### `borrowPress`
+
+Let a video keep playing with sound in a Document Picture-in-Picture window. Call this in the opener,
+once per video, before or after moving the video into the window. Keep the cleanup function for teardown.
+
+```ts
+import { borrowPress } from '@banou/ponyfill/media-element'
+
+const detach = borrowPress(video)
+// Keep using video.play(), video.muted and video.volume as usual.
+pipWindow.addEventListener('pagehide', detach, { once: true })
+```
+
+Measured 2026-12-27 in fresh Chromium 151 and Firefox 153 windows with MediaSource videos. The click
+that opens the window counts in the tab. The window itself has no activation yet.
+
+| In the floating window before a click | Browser alone | With `borrowPress` |
+| --- | --- | --- |
+| Start a video with sound | `NotAllowedError` | plays |
+| Unmute a playing video | pauses | plays on |
+| Change the volume while playing | pauses | plays on |
+
+For just that call the video goes back to the tab and returns to its place synchronously, even if
+the call throws. The move can be observed by a DOM observer. After a press in the floating window
+the video stays there. This applies only to the opener's own Document Picture-in-Picture window.
+
+The helper leaves the video's own overrides alone. Repeated calls on the same video return the same
+cleanup function. In a browser without this API (WebKit 26.5) both setup and cleanup do nothing.
+
 ### `requestFullscreen`, `exitFullscreen`, `fullscreenEnabled`, `fullscreenElement`
 
 `Element.requestFullscreen()`, `Document.exitFullscreen()`, and state helpers, taking the target
