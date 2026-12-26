@@ -51,6 +51,11 @@
       "import": "./build/media-source.js",
       "require": "./build/media-source.cjs"
     },
+    "./black-picture": {
+      "types": "./build/black-picture.d.ts",
+      "import": "./build/black-picture.js",
+      "require": "./build/black-picture.cjs"
+    },
     "./media-element": {
       "types": "./build/media-element.d.ts",
       "import": "./build/media-element.js",

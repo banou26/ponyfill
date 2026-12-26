@@ -592,6 +592,30 @@ stubs and runtime codec filters still apply. Where neither global exists, `isTyp
 `MediaSource.prototype` is not the native prototype and subclassing `MediaSource` does not attach
 subclass methods.
 
+### `isUnheard`, `addBlackPicture`
+
+In Firefox, a player drawing its own pictures can lose its playback clock on a computer with no sound
+output. The video element receives only audio, so Firefox stops it with `OnMediaSinkAudioError`.
+With a video track alongside the audio, the clock runs in silence.
+
+```ts
+import { addBlackPicture, isUnheard } from '@banou/ponyfill/black-picture'
+
+// On a fresh, open MediaSource after isUnheard(previousError), if the player draws its own pictures.
+const picture = addBlackPicture(source)
+await Promise.all([appendAudioHeader(), picture.start()])
+await Promise.all([appendAudio(segment), picture.cover(segment.start, segment.end)])
+```
+
+The player decides when to retry. `isUnheard(error)` returns false for an empty message or a different failure.
+Add the track before appending any media. Give `cover` the start and end in seconds on the playback timeline,
+including after seeks. It queues appends and skips ranges already covered. Wait for the last append before
+`source.endOfStream()`. The track is black, 16 by 16 pixels, VP8 in WebM, with four frames per second.
+
+Measured 2026-12-27 with two seconds of Opus audio. Firefox 153 with `media.cubeb.force_null_context`
+failed on audio alone and reached the end with the extra track. Chromium 151 and WebKit 26.5 reached the
+end either way. The track needs `video/webm; codecs="vp8"` and covers up to 0xffffffff milliseconds.
+
 ### `play`
 
 `HTMLMediaElement.play()`, taking the media element first, from `@banou/ponyfill/media-source` only,
