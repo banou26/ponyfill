@@ -747,6 +747,37 @@ The pick is the first control that Tab reaches, in all three. An element with `a
 and where nothing in the dialog can take it, it stays where the browser put it. The part scrolls to that control, as in
 Firefox and WebKit: a long text with a link at its end opens at its end, unless the part has `tabindex="-1" autofocus`.
 
+### `onmousedown`
+
+What a browser does by itself when somebody presses a button, a checkbox or a link: it gives it the focus. The handler
+of that event for an element and all that stands in it, from `@banou/ponyfill/focus` only, for Safari on a Mac.
+
+```ts
+import { onmousedown } from '@banou/ponyfill/focus'
+
+element.addEventListener('mousedown', onmousedown)
+```
+
+What has the focus after a press on something in an element with `tabindex="0"`, measured 2026-12-26 on macOS with
+Playwright's Chromium 151 and 159, Firefox 153 and 159, and WebKit 26.5 and 27.2:
+
+| pressed | Chromium, Firefox | WebKit |
+| --- | --- | --- |
+| `<button>`, `<a href>`, a checkbox, a radio button, a button, slider or file made with `<input>` | it | **the element around** |
+| the words of a `<label>` for one of these | what they are for | **the element around** |
+| any of these with a `tabindex` of its own | it | it |
+| every other `<input>`, `<textarea>`, `<select>`, `<summary>` | it | it |
+
+So what stands around, such as a text with a block of buttons in it, hears the keys that follow, and takes the press for
+one of its own. On Linux Playwright's WebKit does as the other two, so a test there does not show it. An iPhone was not
+measured.
+
+**The pick is what Chromium and Firefox do.** WebKit wants the `tabindex` said out loud, so while somebody presses, the
+control has the `0` that it has anyway, and WebKit does the rest: no ring shows, the page does not scroll, and where
+another handler calls `preventDefault()` nothing gets the focus. The attribute goes with the end of the press, since
+Safari would stop at the control with Tab otherwise, which is a setting of the person. In every other browser it does
+nothing.
+
 ### `convertToBlob`
 
 `OffscreenCanvas.convertToBlob()`, taking the canvas as its first argument, from `@banou/ponyfill/canvas` only, which

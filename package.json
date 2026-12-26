@@ -66,6 +66,11 @@
       "import": "./build/dialog.js",
       "require": "./build/dialog.cjs"
     },
+    "./focus": {
+      "types": "./build/focus.d.ts",
+      "import": "./build/focus.js",
+      "require": "./build/focus.cjs"
+    },
     "./canvas": {
       "types": "./build/canvas.d.ts",
       "import": "./build/canvas.js",
