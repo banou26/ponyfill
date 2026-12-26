@@ -66,6 +66,11 @@
       "import": "./build/dialog.js",
       "require": "./build/dialog.cjs"
     },
+    "./canvas": {
+      "types": "./build/canvas.d.ts",
+      "import": "./build/canvas.js",
+      "require": "./build/canvas.cjs"
+    },
     "./video-rvfc": {
       "types": "./build/video-rvfc.d.ts",
       "import": "./build/video-rvfc.js",

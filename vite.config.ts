@@ -28,7 +28,7 @@ export default defineConfig({
     minify: false,
     sourcemap: false,
     lib: {
-      entry: { index: 'src/index.ts', storage: 'src/storage.ts', permissions: 'src/permissions.ts', 'file-system': 'src/file-system.ts', webtransport: 'src/webtransport.ts', 'web-audio': 'src/web-audio.ts', 'web-messaging': 'src/web-messaging.ts', webrtc: 'src/webrtc.ts', 'media-source': 'src/media-source.ts', 'media-element': 'src/media-element.ts', fullscreen: 'src/fullscreen.ts', dialog: 'src/dialog.ts', 'video-rvfc': 'src/video-rvfc.ts', 'abort-signal': 'src/abort-signal.ts', fetch: 'src/fetch.ts', webgpu: 'src/webgpu.ts', window: 'src/window.ts' },
+      entry: { index: 'src/index.ts', storage: 'src/storage.ts', permissions: 'src/permissions.ts', 'file-system': 'src/file-system.ts', webtransport: 'src/webtransport.ts', 'web-audio': 'src/web-audio.ts', 'web-messaging': 'src/web-messaging.ts', webrtc: 'src/webrtc.ts', 'media-source': 'src/media-source.ts', 'media-element': 'src/media-element.ts', fullscreen: 'src/fullscreen.ts', dialog: 'src/dialog.ts', canvas: 'src/canvas.ts', 'video-rvfc': 'src/video-rvfc.ts', 'abort-signal': 'src/abort-signal.ts', fetch: 'src/fetch.ts', webgpu: 'src/webgpu.ts', window: 'src/window.ts' },
       formats: ['es', 'cjs'],
     },
     rollupOptions: {

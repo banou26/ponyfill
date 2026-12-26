@@ -740,6 +740,34 @@ The pick is the first control that Tab reaches, in all three. An element with `a
 and where nothing in the dialog can take it, it stays where the browser put it. The part scrolls to that control, as in
 Firefox and WebKit: a long text with a link at its end opens at its end, unless the part has `tabindex="-1" autofocus`.
 
+### `convertToBlob`
+
+`OffscreenCanvas.convertToBlob()`, taking the canvas as its first argument, from `@banou/ponyfill/canvas` only, which
+keeps a photo small where the browser writes no WebP.
+
+```ts
+import { convertToBlob } from '@banou/ponyfill/canvas'
+
+const blob = await convertToBlob(canvas, { type: 'image/webp', quality: 0.75 })
+```
+
+Three photos, 512 pixels on the longer side, asked for as above, measured 2026-12-26 on macOS with Playwright's Chromium
+151, Firefox 153 and WebKit 26.5, and with the engine of Safari 27.2:
+
+| photo | Chromium | Firefox | WebKit, Safari | their JPEG |
+| --- | --- | --- | --- | --- |
+| kodim05 | 41 KB | 40 KB | **a PNG of 408 KB** | 88 KB |
+| kodim19 | 22 KB | 22 KB | **a PNG of 349 KB** | 57 KB |
+| kodim23 | 13 KB | 13 KB | **a PNG of 327 KB** | 41 KB |
+
+What a browser cannot write becomes a PNG, as the specification says. Nothing fails, and only the `type` of the answer
+tells.
+
+The pick is a JPEG of the same `quality`. It stays the PNG where a JPEG would lose what the WebP keeps: when any pixel is
+see-through, and without a `quality` under 1, since Chromium and Firefox write a WebP that loses nothing for 1 (for none,
+Chromium does too). So store it under the `type` of the answer, never under the one you asked for. The JPEG is in sRGB,
+whatever the canvas is.
+
 ### `requestVideoFrameCallback`
 
 `HTMLVideoElement.requestVideoFrameCallback()`, taking the video as its first argument, from
