@@ -713,6 +713,25 @@ active element fullscreen first, then WebKit video presentation or displaying fu
 an untracked `fallbackElement` inside a shadow root) before calling `doc.exitFullscreen()`, which would
 otherwise reject when `document.fullscreenElement` is `null`.
 
+### `showModal`
+
+`showModal(dialog)` from `@banou/ponyfill/dialog` starts in the first control also where a part of the dialog scrolls.
+
+What has the focus once a dialog is open that holds a heading and a part with `overflow-y: auto`, measured 2026-12-26
+with Playwright's Chromium 151, Firefox 153 and WebKit 26.5 on macOS (Chromium 145 and 160 as 151):
+
+| the part holds | and | Chromium | Firefox, WebKit |
+| --- | --- | --- | --- |
+| a form | fits | its first field | its first field |
+| a form | scrolls | **the part** | its first field |
+| text, with a button after the part | fits | the button | the button |
+| text, with a button after the part | scrolls | **the part** | the button |
+| text, and there is no control | scrolls | the part | the dialog |
+
+So the same form takes what a person types in a high window and drops it in a low one. The pick is the first control,
+as in the other two. An element with `autofocus` keeps the focus everywhere, and where nothing in the dialog can take
+it, it stays where the browser put it.
+
 ### `requestVideoFrameCallback`
 
 `HTMLVideoElement.requestVideoFrameCallback()`, taking the video as its first argument, from

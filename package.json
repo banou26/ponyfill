@@ -61,6 +61,11 @@
       "import": "./build/fullscreen.js",
       "require": "./build/fullscreen.cjs"
     },
+    "./dialog": {
+      "types": "./build/dialog.d.ts",
+      "import": "./build/dialog.js",
+      "require": "./build/dialog.cjs"
+    },
     "./video-rvfc": {
       "types": "./build/video-rvfc.d.ts",
       "import": "./build/video-rvfc.js",
