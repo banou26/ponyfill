@@ -55,6 +55,15 @@
  * active."), measured 2026-12-26 with Chromium 160 on Linux and Windows 11: a double click on a button
  * is enough, and Windows can take seconds to show its first picker.
  *
+ * A PICKED FILE IS OPENED ANEW EACH TIME ON WEBKIT, also one in a picked folder, as the platform's handles
+ * do. So a film that is still being downloaded can be read on. There and on Chromium the `File` of an
+ * input cannot be read any more once its file has changed on the disk: `NotFoundError` on WebKit 26.5 and
+ * Safari 27.2, `NotReadableError` on Chromium 151. Firefox 153 reads on, but `size` and `slice()` end where
+ * the file ended when it was picked (2026-12-26). Of the three only WebKit fills the input's
+ * `webkitEntries` after a pick, and the `file()` of an entry gives a `File` of what is there now. Chromium
+ * gets here only in a frame of another origin, and has no way to it. An iPhone hands over a copy, which
+ * stays as it was (iOS 26.5 and 27.2).
+ *
  * A WRAPPED HANDLE CANNOT BE PERSISTED, AND SAYS SO LOUDLY. This is the one difference that cannot be
  * absorbed, so what is picked is how it FAILS. A native handle survives `structuredClone` and comes
  * back out of IndexedDB still usable, which is the whole reason handles are worth having; a wrapper
@@ -170,6 +179,9 @@ const acceptFrom = (types?: FilePickerAcceptType[]): string => {
   return [...out].join(',')
 }
 
+/** A picked file, with the entry that opens it anew where the engine has one. */
+type Picked = [file: File, entry?: FileSystemEntry]
+
 /**
  * One pick through a detached `<input type="file">`, resolving the files or rejecting like a cancel.
  *
@@ -185,10 +197,10 @@ const acceptFrom = (types?: FilePickerAcceptType[]): string => {
  * The input is attached and removed rather than left detached: a detached input's `click()` is
  * ignored by some engines, and leaving it in the document would leave one element per pick behind.
  */
-const pickThroughInput = (setup: (input: HTMLInputElement) => void): Promise<File[]> => {
+const pickThroughInput = (setup: (input: HTMLInputElement) => void): Promise<Picked[]> => {
   const document = globalThis.document
   if (!document?.body) return Promise.reject(refuse(NO_DOCUMENT))
-  return new Promise<File[]>((resolve, reject) => {
+  return new Promise<Picked[]>((resolve, reject) => {
     const input = document.createElement('input')
     input.type = 'file'
     // out of layout and out of the accessibility tree: it is a mechanism, never something to look at
@@ -199,7 +211,12 @@ const pickThroughInput = (setup: (input: HTMLInputElement) => void): Promise<Fil
       input.remove()
       finish()
     }
-    input.addEventListener('change', () => settle(() => resolve([...(input.files ?? [])])), { once: true })
+    input.addEventListener('change', () => settle(() => {
+      // WebKit lists no entries while the input takes folders, and keeps its first answer
+      input.webkitdirectory = false
+      const { files, webkitEntries } = input
+      resolve(Array.from(files ?? [], (file, index) => [file, webkitEntries?.[index]]))
+    }), { once: true })
     input.addEventListener(
       'cancel',
       // the platform's own name for "the person closed it", so a caller's cancel check keeps working
@@ -224,6 +241,16 @@ type Node = FileNode | DirectoryNode
 
 const handles = new WeakMap<Node, FileSystemFileHandle | FileSystemDirectoryHandle>()
 
+const opened = (entry: FileSystemEntry): Promise<File> =>
+  new Promise((done, fail) => (entry as FileSystemFileEntry).file(done, fail))
+
+/** A picked or dropped file, opened anew each time where it has an entry with a file behind it. */
+const fileNode = (file: File, entry?: FileSystemEntry | null): FileNode => ({
+  kind: 'file',
+  name: file.name,
+  read: async () => entry ? opened(entry).catch(() => file) : file,
+})
+
 /**
  * Entries in a fixed order, which the platform does not promise and the engines do not agree on.
  *
@@ -247,13 +274,12 @@ const fileHandleFor = (node: FileNode): FileSystemFileHandle => {
     kind: 'file' as const,
     name: node.name,
     /**
-     * For a pick the same `File` every time, where the platform hands back a fresh one.
+     * A fresh `File` every time on WebKit, as from the platform, and elsewhere the one that was picked.
      *
-     * A `File` from an input is a snapshot taken when it was picked. It cannot be re-read from disk,
-     * so `lastModified` never moves and a staleness check across it can never fire. What it does do
-     * is throw on READ once the file underneath has changed, so a pass over the bytes still refuses
-     * to produce a mixture of two versions; it just reports it as a failed read rather than a
-     * changed file.
+     * That one is a snapshot: its `size` and `lastModified` never move, so a staleness check across it can
+     * never fire. What a `File` does do on Chromium and WebKit is throw on READ once the file underneath has
+     * changed, so a pass over the bytes of one `File` refuses to produce a mixture of two versions; it just
+     * reports it as a failed read rather than a changed file.
      */
     getFile: node.read,
     createWritable: async (): Promise<never> => { throw refuse(NO_WRITE) },
@@ -339,9 +365,9 @@ const handleFor = (node: Node): FileSystemFileHandle | FileSystemDirectoryHandle
  * continuing through it proves it is one. Two files with the same path keep the last, which is what
  * a map does and what re-picking the same tree would do anyway.
  */
-const treeFrom = (files: File[]): DirectoryNode => {
+const treeFrom = (picked: Picked[]): DirectoryNode => {
   const root: DirectoryNode = { kind: 'directory', name: '', children: new Map() }
-  for (const file of files) {
+  for (const [file, entry] of picked) {
     const relative = file.webkitRelativePath || file.name
     const segments = relative.split('/').filter(Boolean)
     if (!segments.length) continue
@@ -357,8 +383,7 @@ const treeFrom = (files: File[]): DirectoryNode => {
       if (existing !== directory) level.set(name, directory)
       level = directory.children
     }
-    const leaf = path[path.length - 1]!
-    level.set(leaf, { kind: 'file', name: leaf, read: async () => file })
+    level.set(path[path.length - 1]!, fileNode(file, entry))
   }
   return root
 }
@@ -388,11 +413,11 @@ export const showOpenFilePicker: OpenFilePicker = async (options = {}) => {
   const picker = (globalThis as { showOpenFilePicker?: OpenFilePicker }).showOpenFilePicker
   if (picker && !framedByAnotherOrigin()) return pickedBy(picker(options))
   const accept = acceptFrom(options.types)
-  const files = await pickThroughInput((input) => {
+  const picked = await pickThroughInput((input) => {
     input.multiple = options.multiple === true
     if (accept) input.accept = accept
   })
-  return files.map((file) => handleFor({ kind: 'file', name: file.name, read: async () => file }) as FileSystemFileHandle)
+  return picked.map(([file, entry]) => handleFor(fileNode(file, entry)) as FileSystemFileHandle)
 }
 
 /**
@@ -407,17 +432,17 @@ export const showDirectoryPicker: DirectoryPicker = async (options = {}) => {
   const picker = (globalThis as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker
   if (picker && !framedByAnotherOrigin()) return pickedBy(picker(options))
   if (options.mode === 'readwrite') throw refuse(NO_WRITE_FOLDER)
-  const files = await pickThroughInput((input) => {
+  const picked = await pickThroughInput((input) => {
     input.webkitdirectory = true
     input.multiple = true
   })
-  return handleFor(treeFrom(files)) as FileSystemDirectoryHandle
+  return handleFor(treeFrom(picked)) as FileSystemDirectoryHandle
 }
 
 /** A dropped entry with everything below it, by name. A file is only opened when it is asked for. */
 const nodeFrom = async (entry: FileSystemEntry): Promise<Node> => {
   const { name } = entry
-  if (entry.isFile) return { kind: 'file', name, read: () => new Promise((done, fail) => (entry as FileSystemFileEntry).file(done, fail)) }
+  if (entry.isFile) return { kind: 'file', name, read: () => opened(entry) }
   const children = new Map<string, Node>()
   const reader = (entry as FileSystemDirectoryEntry).createReader()
   while (true) {
@@ -471,7 +496,7 @@ export const getAsFileSystemHandle = async (item: DataTransferItem): Promise<Fil
   } catch {}
   // only for a folder: WebKit has an entry for a file a script dropped, and no file behind it
   if (entry?.isDirectory) return handleFor(await nodeFrom(entry))
-  return file && handleFor({ kind: 'file', name: file.name, read: async () => file })
+  return file && handleFor(fileNode(file, entry))
 }
 
 /**

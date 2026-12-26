@@ -1,6 +1,6 @@
 import type { Browser, JSHandle } from 'playwright-core'
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
@@ -474,10 +474,14 @@ describe('createSyncAccessHandle', () => {
   })
 })
 
-type Dropped = { getAsFileSystemHandle: typeof getAsFileSystemHandle }
+type Module = {
+  getAsFileSystemHandle: typeof getAsFileSystemHandle
+  showOpenFilePicker: typeof showOpenFilePicker
+  showDirectoryPicker: typeof showDirectoryPicker
+}
 
 for (const [engine, launch] of engines) {
-  describe.skipIf(!launch)(`getAsFileSystemHandle in ${engine}`, () => {
+  describe.skipIf(!launch)(`a handle of a dropped or picked file in ${engine}`, () => {
     let browser: Browser
     let code: string
     let folder: string
@@ -507,22 +511,22 @@ for (const [engine, launch] of engines) {
       rmSync(join(folder, '..'), { recursive: true })
     })
 
-    /** What the page makes of a drop, once it had the module. */
-    const drop = async <T>(run: (page: Awaited<ReturnType<Browser['newPage']>>, module: JSHandle<Dropped>) => Promise<T>) => {
+    /** What a page with the module makes of a file. */
+    const withPage = async <T>(run: (page: Awaited<ReturnType<Browser['newPage']>>, module: JSHandle<Module>) => Promise<T>) => {
       const page = await browser.newPage()
       try {
         await page.route('https://rig.test/**', route => new URL(route.request().url()).pathname === '/file-system.js'
           ? route.fulfill({ contentType: 'text/javascript', body: code })
           : route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="height:400px">' }))
         await page.goto('https://rig.test/')
-        return await run(page, await page.evaluateHandle('import(\'/file-system.js\')') as JSHandle<Dropped>)
+        return await run(page, await page.evaluateHandle('import(\'/file-system.js\')') as JSHandle<Module>)
       } finally {
         await page.close()
       }
     }
 
     it('answers a file a script dropped, and null for text', async () => {
-      const seen = await drop((page, module) => page.evaluate(async ({ getAsFileSystemHandle: handleOf }) => {
+      const seen = await withPage((page, module) => page.evaluate(async ({ getAsFileSystemHandle: handleOf }) => {
         const transfer = new DataTransfer()
         transfer.items.add(new File(['content'], 'note.txt'))
         transfer.items.add('dragged text', 'text/plain')
@@ -532,8 +536,42 @@ for (const [engine, launch] of engines) {
       expect(seen).toEqual({ kind: 'file', name: 'note.txt', content: 'content', text: null })
     }, 60_000)
 
+    it.each([
+      ['a picked file', 'showOpenFilePicker', 'first part, '],
+      ['a picked file that was still empty', 'showOpenFilePicker', ''],
+      ['a file in a picked folder', 'showDirectoryPicker', 'first part, '],
+    ] as const)('answers %s as it is now once it has changed on the disk, where the engine can', async (_, name, start) => {
+      const place = mkdtempSync(join(tmpdir(), 'pick-'))
+      const film = join(place, 'film.mkv')
+      writeFileSync(film, start)
+      try {
+        const read = await withPage(async (page, module) => {
+          await page.evaluate(([module, name]) => {
+            Object.defineProperty(window, name, { value: undefined })
+            document.addEventListener('click', () => { Object.assign(window, { picked: module[name]() }) }, { once: true })
+          }, [module, name] as const)
+          const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('body')])
+          // not awaited: on a Mac Playwright can miss the event that it waits for after a folder
+          void chooser.setFiles(name === 'showDirectoryPicker' ? place : film).catch(() => {})
+          const content = () => page.evaluate(async () => {
+            const picked = await (window as unknown as { picked: ReturnType<typeof showOpenFilePicker | typeof showDirectoryPicker> }).picked
+            const handle = Array.isArray(picked) ? picked[0]! : await picked.getFileHandle('film.mkv')
+            return (await handle.getFile()).text().catch(({ name }: Error) => name)
+          })
+          const before = await content()
+          appendFileSync(film, 'second part')
+          // the engines compare the second of the last change
+          utimesSync(film, new Date(), new Date(Date.now() + 5_000))
+          return [before, await content()]
+        })
+        expect(read).toEqual([start, engine === 'Chromium' ? 'NotReadableError' : `${start}second part`])
+      } finally {
+        rmSync(place, { recursive: true })
+      }
+    }, 60_000)
+
     it.skipIf(engine !== 'Chromium')('reads a dropped folder like the platform, without the platform\'s own call', async () => {
-      const listing = (own: boolean) => drop(async (page, module) => {
+      const listing = (own: boolean) => withPage(async (page, module) => {
         await page.evaluate(([{ getAsFileSystemHandle: handleOf }, own]) => {
           if (!own) delete (DataTransferItem.prototype as { getAsFileSystemHandle?: unknown }).getAsFileSystemHandle
           document.addEventListener('dragover', event => event.preventDefault())

@@ -140,6 +140,13 @@ wait for the first one. Chromium refuses it with a `NotAllowedError` ("File pick
 2026-12-26 with Chromium 160 on Linux and Windows 11. A double click on a button is enough, and Windows can take
 seconds to show its first picker.
 
+**A picked file is opened anew each time in Safari,** also one in a picked folder, as the platform's handles do. So a
+film that is still being downloaded can be read on. There and in Chromium the `File` of an input cannot be read any
+more once its file has changed on the disk, and only Safari has a way back. So where a read fails, ask the handle for
+its file again. In Firefox the `File` reads on, but its `size` and `slice()` end where the file ended when it was
+picked, and an iPhone hands over a copy, which stays as it was. Measured 2026-12-26 with WebKit 26.5, Safari 27.2 (iOS
+26.5 and 27.2), Chromium 151 and Firefox 153.
+
 **A wrapped handle cannot be persisted, and says so loudly.** This is the one difference that cannot
 be absorbed, so what is picked is how it fails. A native handle survives `structuredClone` and comes
 back out of IndexedDB still usable; a wrapper around a `File` cannot, because a snapshot is not an
