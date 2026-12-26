@@ -141,6 +141,23 @@ describe('showSaveFilePicker refuses before it spends the gesture', () => {
   })
 })
 
+describe.each(Object.entries({ showOpenFilePicker, showDirectoryPicker, showSaveFilePicker }))('%s beside an open picker', (name, show) => {
+  const refused = (text: string) => {
+    topLevel()
+    vi.stubGlobal(name, async () => { throw new DOMException(`Failed to execute '${name}' on 'Window': ${text}`, 'NotAllowedError') })
+    return show()
+  }
+
+  // what Chromium 160 says of a second press
+  it('is answered as a cancel, since this call chose nothing', async () => {
+    await expect(refused('File picker already active.')).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('leaves any other refusal of the platform as it is', async () => {
+    await expect(refused('User activation required.')).rejects.toMatchObject({ name: 'NotAllowedError', message: expect.stringContaining('User activation required.') })
+  })
+})
+
 describe('showOpenFilePicker answers handles on every engine', () => {
   it('hands back the PLATFORM handle untouched where there is a picker', async () => {
     const native = { kind: 'file', name: 'real.mkv' }

@@ -50,6 +50,11 @@
  * platform throws when the PERSON cancels: a caller that cannot tell those apart reports a failure
  * for something somebody chose to do.
  *
+ * A SECOND CALL BESIDE AN OPEN PICKER CHOSE NOTHING, so it is answered as a cancel. The specification
+ * lets it wait for the first one. Chromium refuses it with a `NotAllowedError` ("File picker already
+ * active."), measured 2026-12-26 with Chromium 160 on Linux and Windows 11: a double click on a button
+ * is enough, and Windows can take seconds to show its first picker.
+ *
  * A WRAPPED HANDLE CANNOT BE PERSISTED, AND SAYS SO LOUDLY. This is the one difference that cannot be
  * absorbed, so what is picked is how it FAILS. A native handle survives `structuredClone` and comes
  * back out of IndexedDB still usable, which is the whole reason handles are worth having; a wrapper
@@ -110,6 +115,13 @@ const NO_WRITE = 'this file was opened from a picker that cannot write, so there
 const NO_WRITE_FOLDER = 'this browser cannot grant write access to a chosen folder'
 
 const refuse = (message: string) => new DOMException(message, 'NotAllowedError')
+
+/** What the platform's picker answers, but for a call beside an open one. */
+const pickedBy = <T>(picker: Promise<T>): Promise<T> => picker.catch((error: unknown) => {
+  throw error instanceof DOMException && error.message.endsWith('File picker already active.')
+    ? new DOMException('another file picker is open', 'AbortError')
+    : error
+})
 
 /**
  * Whether this document is framed by another origin.
@@ -361,7 +373,7 @@ export const showSaveFilePicker: SaveFilePicker = async (options) => {
   const picker = (globalThis as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker
   if (!picker) throw refuse(NO_SAVE_PICKER)
   if (framedByAnotherOrigin()) throw refuse(NO_FRAMED_PICKER)
-  return picker(options)
+  return pickedBy(picker(options))
 }
 
 /**
@@ -374,7 +386,7 @@ export const showSaveFilePicker: SaveFilePicker = async (options) => {
  */
 export const showOpenFilePicker: OpenFilePicker = async (options = {}) => {
   const picker = (globalThis as { showOpenFilePicker?: OpenFilePicker }).showOpenFilePicker
-  if (picker && !framedByAnotherOrigin()) return picker(options)
+  if (picker && !framedByAnotherOrigin()) return pickedBy(picker(options))
   const accept = acceptFrom(options.types)
   const files = await pickThroughInput((input) => {
     input.multiple = options.multiple === true
@@ -393,7 +405,7 @@ export const showOpenFilePicker: OpenFilePicker = async (options = {}) => {
  */
 export const showDirectoryPicker: DirectoryPicker = async (options = {}) => {
   const picker = (globalThis as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker
-  if (picker && !framedByAnotherOrigin()) return picker(options)
+  if (picker && !framedByAnotherOrigin()) return pickedBy(picker(options))
   if (options.mode === 'readwrite') throw refuse(NO_WRITE_FOLDER)
   const files = await pickThroughInput((input) => {
     input.webkitdirectory = true

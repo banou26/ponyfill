@@ -135,6 +135,11 @@ picker.
 them from the `AbortError` the platform throws when the person cancels. A caller has one transient
 activation, and a picker that rejects at call time has already spent part of it.
 
+**A second call beside an open picker chose nothing, so it is answered as a cancel.** The specification lets it
+wait for the first one. Chromium refuses it with a `NotAllowedError` ("File picker already active."), measured
+2026-12-26 with Chromium 160 on Linux and Windows 11. A double click on a button is enough, and Windows can take
+seconds to show its first picker.
+
 **A wrapped handle cannot be persisted, and says so loudly.** This is the one difference that cannot
 be absorbed, so what is picked is how it fails. A native handle survives `structuredClone` and comes
 back out of IndexedDB still usable; a wrapper around a `File` cannot, because a snapshot is not an
