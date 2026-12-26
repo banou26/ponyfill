@@ -741,10 +741,11 @@ video still plays or not. A step to the next picture counts on that: from one pi
 the one already on screen.
 
 **On `pause` the waiting callbacks get the picture on screen, when it was not the last one reported.**
-Firefox counts the pictures it has shown, and that count names it. On a busy computer the count comes late, so
-a second look 100 ms after the pause can bring one more callback. In Chromium the picture says its own
-time through a `VideoFrame`, so a video from another origin without CORS stays as it is there. Its other
-metadata is that of the last report.
+Firefox counts the pictures it has shown, and that count names it. On a busy computer the count or a report
+comes late, so what most of the last ten reports say is taken, and a second look 100 ms after the pause can
+bring one more callback. The time of a picture that was not reported is worked out from the others, so over a
+gap in the film it is off. In Chromium the picture says its own time through a `VideoFrame`, so a video from
+another origin without CORS stays as it is there. Its other metadata is that of the last report.
 
 ### `AbortSignal`
 
