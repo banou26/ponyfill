@@ -22,11 +22,18 @@
  * So the same form takes what a person types in a high window and drops it in a low one, where the first
  * field only gets the focus with Tab.
  *
+ * Chromium and WebKit also start in what has `tabindex="-1"`, such as a heading. Firefox goes on to the
+ * first control, as the specification says.
+ *
  * ## The pick
  *
- * The first control, as in the other two. An element with `autofocus` keeps the focus everywhere, and
- * where nothing in the dialog can take it, it stays where the browser put it: a text that has it scrolls
- * with the arrow keys.
+ * The first control that Tab reaches, in all three. An element with `autofocus` keeps the focus everywhere,
+ * and where nothing in the dialog can take it, it stays where the browser put it: a text that has it
+ * scrolls with the arrow keys.
+ *
+ * The part scrolls to that control, as in Firefox and WebKit: a long text with a link at its end opens at
+ * its end, unless the part has `tabindex="-1" autofocus`. `autofocus` is also what a component needs whose
+ * shadow root is closed and hands the focus on, since nothing tells that from outside.
  */
 export const showModal = (dialog: HTMLDialogElement): void => {
   dialog.showModal()
@@ -41,6 +48,10 @@ export const showModal = (dialog: HTMLDialogElement): void => {
   }
 }
 
-/** `tabIndex` is -1 for an editable element and for one that hands the focus on, though Tab reaches both. */
+/**
+ * `tabIndex` is -1 for an editable element, for one that hands the focus on, and in WebKit for a film or a
+ * sound with controls, though Tab reaches them all.
+ */
 const isControl = (element: HTMLElement) =>
   element.tabIndex >= 0 || element.isContentEditable || element.shadowRoot?.delegatesFocus === true
+  || element.matches('audio[controls], video[controls]')

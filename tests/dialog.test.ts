@@ -14,6 +14,8 @@ const DIALOGS: [string, string][] = [
   ['text before a button', `<div class=part>${TEXT}</div><button id=want>OK</button>`],
   ['a part in a part', `<div class=part><div class=part>${TEXT}</div>${TEXT}</div><button id=want>OK</button>`],
   ['a field that asks for the focus', `<div class=part><select></select><input id=want autofocus>${TEXT}</div>`],
+  ['a heading that Tab passes over', `<h2 tabindex=-1>Add</h2><input id=want>`],
+  ['a film with controls', `<video id=want controls></video><button>OK</button>`],
   ['a heading that asks for it', `<h2 id=want tabindex=-1 autofocus>Add</h2><div class=part><input>${TEXT}</div>`],
   ['a part that asks for it', `<div class=part id=want tabindex=-1 autofocus>${TEXT}</div><button>OK</button>`],
   ['a part that Tab reaches', `<div class=part id=want tabindex=0>${TEXT}</div><button>OK</button>`],

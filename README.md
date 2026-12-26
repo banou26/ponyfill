@@ -733,9 +733,12 @@ with Playwright's Chromium 151, Firefox 153 and WebKit 26.5 on macOS (Chromium 1
 | text, with a button after the part | scrolls | **the part** | the button |
 | text, and there is no control | scrolls | the part | the dialog |
 
-So the same form takes what a person types in a high window and drops it in a low one. The pick is the first control,
-as in the other two. An element with `autofocus` keeps the focus everywhere, and where nothing in the dialog can take
-it, it stays where the browser put it.
+So the same form takes what a person types in a high window and drops it in a low one. Chromium and WebKit also start
+in what has `tabindex="-1"`, such as a heading, where Firefox goes on to the first control, as the specification says.
+
+The pick is the first control that Tab reaches, in all three. An element with `autofocus` keeps the focus everywhere,
+and where nothing in the dialog can take it, it stays where the browser put it. The part scrolls to that control, as in
+Firefox and WebKit: a long text with a link at its end opens at its end, unless the part has `tabindex="-1" autofocus`.
 
 ### `requestVideoFrameCallback`
 
