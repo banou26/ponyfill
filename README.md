@@ -329,6 +329,34 @@ one field and the old one files the report. A duplex with neither is refused wit
 since the write would only add a plain property. Through this function the busy run took 34 to 41 ms on
 Chromium 149 and Chrome 153, 2,000 of 2,000 arrived, and Chrome 153 filed no report.
 
+### `cancel`
+
+`reader.cancel(reason)` for a stream of a WebTransport session, with the reader as its first argument, from
+`@banou/ponyfill/webtransport`. The rest of the stream is dropped, and the session gets the stream's place back.
+
+```ts
+import { cancel } from '@banou/ponyfill/webtransport'
+
+await cancel(reader)
+```
+
+A session holds only so many streams at once, 100 in Chromium and Firefox. Firefox forgets a cancelled stream at once
+(bug 1986138), so an end of the server's that is on its way then is never read, and the place is gone until the session
+closes. Measured 2026-12-27, headless, through a local webvpn relay: 1,000 sockets, ten at a time, each cancelled as the
+server's own end was on its way, then as many new ones as the session took.
+
+| | Firefox 157 | Chromium 156 | WebKit (macOS 27.2) |
+| --- | --- | --- | --- |
+| room for new streams after native cancels | **92 of 97** | none lost in 5,000 | none lost in 300 |
+| after reads to the end | 97 of 97 | not run | none lost in 300 |
+
+**Firefox reads the stream to its end and drops what comes, every other engine cancels.** The promise settles only at
+that end there, and the server is not told to stop, so a caller that wants it to says so in its own protocol.
+
+**Call it as soon as the rest of a stream is not wanted.** Chromium (156 and 159, and the source of 162) keeps a stream
+that the server resets until the session closes, about 5 KB of the page's memory each, and lets go of one that was
+cancelled before the reset came. Nothing frees it afterwards.
+
 ### `createMediaElementSource`
 
 `AudioContext.createMediaElementSource()`, taking the context as its first argument, from

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import { createWritable, setOutgoingMaxBufferedDatagrams, type WebTransportSendOptions } from '../src/webtransport'
+import { cancel, createWritable, setOutgoingMaxBufferedDatagrams, type WebTransportSendOptions } from '../src/webtransport'
 
 /**
  * Fakes in the shapes measured on 2026-10-10 (see the module). Methods and getters sit on a class
@@ -160,5 +160,47 @@ describe('setOutgoingMaxBufferedDatagrams on the engine shapes measured', () => 
   it('the types: the DOM lib\'s duplex, which has only the old name, and the spec\'s, which has only the new', () => {
     setOutgoingMaxBufferedDatagrams(bufferedDuplex('outgoingHighWaterMark').datagrams as WebTransportDatagramDuplexStream, 256)
     setOutgoingMaxBufferedDatagrams(bufferedDuplex('outgoingMaxBufferedDatagrams').datagrams as { outgoingMaxBufferedDatagrams: number }, 256)
+  })
+})
+
+describe('cancel', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const browsers = {
+    Firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0',
+    Chromium: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36',
+    Safari: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15',
+  }
+
+  const stream = (browser: keyof typeof browsers) => {
+    vi.stubGlobal('navigator', { userAgent: browsers[browser] })
+    let server!: ReadableStreamDefaultController<Uint8Array>
+    const reasons: unknown[] = []
+    const readable = new ReadableStream<Uint8Array>({
+      start: (controller) => { server = controller },
+      cancel: (reason) => { reasons.push(reason) },
+    })
+    return { reader: readable.getReader(), server, reasons }
+  }
+
+  for (const end of ['finish', 'reset'] as const) {
+    it(`Firefox: reads on to the server's ${end} and never cancels, which would lose the stream's place`, async () => {
+      const { reader, server, reasons } = stream('Firefox')
+      let settled = false
+      const cancelled = cancel(reader, 'done').then(() => { settled = true })
+      for (let chunk = 0; chunk < 3; chunk++) server.enqueue(new Uint8Array(1))
+      await new Promise((resolve) => setTimeout(resolve))
+      expect([server.desiredSize, settled]).toEqual([1, false])
+      if (end === 'finish') server.close()
+      else server.error(new Error('reset'))
+      await cancelled
+      expect(reasons).toEqual([])
+    })
+  }
+
+  it.each(['Chromium', 'Safari'] as const)('%s: the native cancel, with its reason, at once', async (browser) => {
+    const { reader, reasons } = stream(browser)
+    await cancel(reader, 'done')
+    expect(reasons).toEqual(['done'])
   })
 })

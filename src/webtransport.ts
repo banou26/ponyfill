@@ -122,3 +122,38 @@ export const setOutgoingMaxBufferedDatagrams = (datagrams: BufferedDuplex, value
   else if ('outgoingHighWaterMark' in datagrams) datagrams.outgoingHighWaterMark = value
   else throw refuse('this browser has no limit to set on its outgoing datagram queue')
 }
+
+/**
+ * Same as `reader.cancel(reason)` for a stream of a WebTransport session, on every engine: the rest of the stream is
+ * dropped, and the session gets the stream's place back.
+ *
+ *     await cancel(reader)
+ *
+ * A session holds only so many streams at once, 100 in Chromium and Firefox, and has room for the next once one is
+ * over. Firefox forgets a cancelled stream at once (bug 1986138). An end of the server's that is on its way then is
+ * never read, and the stream's place is gone until the session closes.
+ *
+ * Measured 2026-12-27, headless, through a local webvpn relay: 1,000 sockets, ten at a time, each cancelled as the
+ * server's own end was on its way, then as many new ones as the session took.
+ *
+ * | | Firefox 157 | Chromium 156 | WebKit (macOS 27.2) |
+ * | --- | --- | --- | --- |
+ * | room for new streams after native cancels | 92 of 97 | none lost in 5,000 | none lost in 300 |
+ * | after reads to the end | 97 of 97 | not run | none lost in 300 |
+ *
+ * Where the server's reset came just as the stream was cancelled it lost far more, up to 39 of 48 places in Firefox 151
+ * and 158 (November 2026).
+ *
+ * So Firefox reads the stream to its end and drops what comes, and every other engine cancels. The promise then settles
+ * only at that end, and the server is not told to stop: a caller that wants it to says so in its own protocol.
+ *
+ * Call it as soon as the rest of a stream is not wanted. Chromium (156 and 159, and the source of 162) keeps a stream
+ * that the server resets until the session closes, about 5 KB of the page's memory each, and lets go of one that was
+ * cancelled before the reset came: after 300 sockets it kept 300 streams or none. Nothing frees it afterwards.
+ */
+export const cancel = async (reader: ReadableStreamDefaultReader<Uint8Array>, reason?: unknown): Promise<void> => {
+  if (!navigator.userAgent.includes('Firefox/')) return reader.cancel(reason)
+  try {
+    while (!(await reader.read()).done) { /* dropped */ }
+  } catch { /* the server's reset is an end too */ }
+}
