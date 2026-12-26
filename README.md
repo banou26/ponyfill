@@ -870,7 +870,18 @@ another origin without CORS stays as it is there. Its other metadata is that of 
 
 ### `AbortSignal`
 
-**In Safari a joined signal can miss a running download.** Measured 2026-12-23 with Chromium 145, Firefox 146,
+**In Safari a cancellation or deadline can miss a download or leave an event listener attached.** WebKit can collect
+the signal returned by `AbortSignal.any()` while an operation still depends on it. Import the ponyfill when the caller
+hands off the response or leaves the listener on a longer-lived target.
+
+```ts
+import { AbortSignal } from '@banou/ponyfill'
+
+const response = await fetch(url, { signal: AbortSignal.any([cancel, AbortSignal.timeout(20_000)]) })
+target.addEventListener('change', onChange, { signal: AbortSignal.any([cancel, done]) })
+```
+
+**Downloads.** Measured 2026-12-23 with Chromium 145, Firefox 146,
 WebKit 26.0 and the WebKit of Safari 27.2, in a page and in a worker: a `fetch()` whose body still runs, started
 by a function that has handed the response on.
 
@@ -879,13 +890,11 @@ by a function that has handed the response on.
 | a controller's own, or `AbortSignal.timeout()` | stops it | stops it | stops it |
 | `AbortSignal.any([cancel, AbortSignal.timeout(20_000)])` | stops it | stops it | goes on, and neither the cancel nor the deadline arrives |
 
-WebKit collects the joined signal, because it does not count a fetch as something that still needs it.
-
-```ts
-import { AbortSignal } from '@banou/ponyfill'
-
-const response = await fetch(url, { signal: AbortSignal.any([cancel, AbortSignal.timeout(20_000)]) })
-```
+**Event listeners.** On 2026-12-27, after garbage collection, listeners registered with the browser's own
+`AbortSignal.any()` still fired after cancellation or timeout in Playwright's WebKit 26.5 and the engine of Safari
+27.2. With the published 0.0.21, all 20 listeners fired before the abort and none afterwards in each case.
+Chromium 151 and Firefox 153 removed all 20 with either implementation. A controller's own signal or a timeout
+used directly worked in every engine.
 
 **In WebKit `any()` adds a listener that does nothing,** which keeps the signal for as long as one of its
 sources can abort. So a signal joined with one that lives as long as the page stays that long too, unless a

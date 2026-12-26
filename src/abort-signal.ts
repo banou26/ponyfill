@@ -9,8 +9,8 @@ const any = (signals: Iterable<AbortSignal>): AbortSignal => {
 }
 
 /**
- * `AbortSignal`, the platform's class under the platform's name, with an `any()` whose signal reaches
- * a download in every browser. Exported from the root or from `@banou/ponyfill/abort-signal`.
+ * `AbortSignal.any()` keeps cancellation and deadlines working for downloads and for listeners registered
+ * with `addEventListener(type, listener, { signal })`. Exported from the root or from `@banou/ponyfill/abort-signal`.
  *
  * ## What was measured, on what, and when
  *
@@ -27,6 +27,10 @@ const any = (signals: Iterable<AbortSignal>): AbortSignal => {
  * A dedicated worker in WebKit 26.0 is the same. On Safari 27.2 nothing was forced: a page that makes
  * objects for 7 seconds is enough. DOM keeps a dependent signal while its sources can abort and it has a
  * listener or an abort algorithm, and a fetch adds one of those. WebKit seems to count the listeners only.
+ *
+ * 2026-12-27: listeners registered with a native joined signal still fired after cancellation or timeout
+ * if WebKit collected the signal first (Playwright WebKit 26.5 and the engine of Safari 27.2). With this
+ * `any()`, none of 20 fired after either abort. Chromium 151 and Firefox 153 removed all 20 either way.
  *
  * ## The pick
  *

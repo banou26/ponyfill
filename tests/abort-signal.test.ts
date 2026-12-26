@@ -90,47 +90,58 @@ for (const [engine, launch] of engines) {
 
     afterAll(async () => { await browser?.close() })
 
-    /** Whether a download goes on once it was cancelled, or its deadline is over, with collections before that. */
-    const goesOn = async (by: 'cancel' | 'deadline', native = false) => {
+    const afterAbort = async (by: 'cancel' | 'deadline', native = false) => {
       const page = await browser.newPage()
       const url = `/download/${engine}-${by}-${native}`
       try {
         await page.goto(origin)
         const from = await page.evaluateHandle(native ? 'globalThis' : 'import(\'/abort-signal.js\')') as JSHandle<typeof Entry>
-        await page.evaluate(async ([{ AbortSignal }, url, deadline]) => {
+        const probe = await page.evaluateHandle(async ([{ AbortSignal }, url, deadline]) => {
           const cancel = new AbortController()
+          const timeout = AbortSignal.timeout(deadline)
+          // Separate joins so neither the fetch nor the listener can keep the other's signal alive.
+          const join = () => AbortSignal.any([cancel.signal, timeout])
+          const target = new EventTarget()
+          target.addEventListener('ping', event => event.preventDefault(), { signal: join() })
           const read = async (response: Response) => {
             const reader = response.body!.getReader()
             while (!(await reader.read()).done);
           }
           // hands the response on, and with it goes the last thing that holds the signal
           const download = async () => {
-            const response = await fetch(url, { signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(deadline)]) })
+            const response = await fetch(url, { signal: join() })
             void read(response).catch(() => {})
           }
           await download()
-          Object.assign(globalThis, { cancel })
+          return { cancel, target }
         }, [from, url, by === 'deadline' ? 2_000 : 60_000] as const)
+        const listening = () => probe.evaluate(({ target }) => {
+          const event = new Event('ping', { cancelable: true })
+          target.dispatchEvent(event)
+          return event.defaultPrevented
+        })
         for (let i = 0; i < 10; i++) {
           await page.requestGC()
           await page.waitForTimeout(50)
         }
         expect(running.get(url), 'the download runs').toBe(true)
-        if (by === 'cancel') await page.evaluate(() => { (globalThis as unknown as { cancel: AbortController }).cancel.abort() })
+        expect(await listening(), 'the listener receives events before cancellation').toBe(true)
+        if (by === 'cancel') await probe.evaluate(({ cancel }) => cancel.abort())
         for (let i = 0; i < 40 && running.get(url); i++) await page.waitForTimeout(100)
-        return running.get(url)
+        return { downloading: running.get(url), listening: await listening() }
       } finally {
         await page.close()
       }
     }
 
-    it.each(engine === 'WebKit' ? ['cancel', 'deadline'] as const : ['cancel'] as const)('stops a download whose response was handed on, by its %s', async by => {
-      expect(await goesOn(by)).toBe(false)
+    it.each(engine === 'WebKit' ? ['cancel', 'deadline'] as const : ['cancel'] as const)('stops a download and removes an event listener on %s after collection', async by => {
+      expect(await afterAbort(by)).toEqual({ downloading: false, listening: false })
     }, 60_000)
 
-    // once this fails in WebKit, it does as specified, and what this package does for it can go
-    it('misses it without the ponyfill in WebKit alone', async () => {
-      expect(await goesOn('cancel', true)).toBe(engine === 'WebKit')
+    // Revisit the workaround when WebKit keeps both signals alive on its own.
+    it('loses both cancellations without the ponyfill in WebKit alone', async () => {
+      const missed = engine === 'WebKit'
+      expect(await afterAbort('cancel', true)).toEqual({ downloading: missed, listening: missed })
     }, 60_000)
   })
 }
