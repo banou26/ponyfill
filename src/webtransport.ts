@@ -157,3 +157,48 @@ export const cancel = async (reader: ReadableStreamDefaultReader<Uint8Array>, re
     while (!(await reader.read()).done) { /* dropped */ }
   } catch { /* the server's reset is an end too */ }
 }
+
+/**
+ * `transport.ready` of a new session, on every engine: a dial that the browser never sends is made again.
+ *
+ *     const transport = await ready(async () => {
+ *       const transport = new WebTransport(url, { serverCertificateHashes })
+ *       await transport.ready
+ *       return transport
+ *     }, (late) => late.close())
+ *
+ * Firefox now and then opens the connection and never sends the request for the session on it. `ready` then stays pending
+ * for good, and the server never hears of a session.
+ *
+ * Measured 2026-12-28, Firefox 162.0.2 on Linux and a server on the same computer, read from the packets with the browser's
+ * keys: 3 of 150 dials, each with the connection and the settings of both sides through within 2 ms. A dial that was heard was
+ * answered in 5 to 111 ms, once in 1.6 s.
+ *
+ * So in Firefox a second dial begins beside the first after half a second, and a third after one. The first that comes to
+ * something counts, a refusal too, and none begins after it. `drop` gets each one that comes through later. Firefox says
+ * nothing of a closed port, so there it is for the caller to give up.
+ *
+ * Every other engine dials once. Chromium holds a dial back for 10 ms, doubled by each one of the page that failed in the last
+ * five minutes, a minute at most, so more dials at a closed port keep the page out once it opens. Measured the same day in
+ * Chromium 151 with a server that opened after 48 s: reached 2 s later, and with the further dials not within 200 s.
+ */
+export const ready = <T>(dial: () => Promise<T>, drop?: (late: T) => void): Promise<T> => {
+  if (!navigator.userAgent.includes('Firefox/')) return dial()
+  return new Promise((resolve, reject) => {
+    let over = false
+    const one = () => {
+      if (over) return
+      dial().then((found) => {
+        if (over) drop?.(found)
+        else resolve(found)
+        over = true
+      }, (error) => {
+        over = true
+        reject(error)
+      })
+    }
+    one()
+    setTimeout(one, 500)
+    setTimeout(one, 1_000)
+  })
+}

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import { cancel, createWritable, setOutgoingMaxBufferedDatagrams, type WebTransportSendOptions } from '../src/webtransport'
+import { cancel, createWritable, ready, setOutgoingMaxBufferedDatagrams, type WebTransportSendOptions } from '../src/webtransport'
 
 /**
  * Fakes in the shapes measured on 2026-10-10 (see the module). Methods and getters sit on a class
@@ -163,14 +163,14 @@ describe('setOutgoingMaxBufferedDatagrams on the engine shapes measured', () => 
   })
 })
 
+const browsers = {
+  Firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0',
+  Chromium: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36',
+  Safari: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15',
+}
+
 describe('cancel', () => {
   afterEach(() => { vi.unstubAllGlobals() })
-
-  const browsers = {
-    Firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0',
-    Chromium: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36',
-    Safari: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15',
-  }
 
   const stream = (browser: keyof typeof browsers) => {
     vi.stubGlobal('navigator', { userAgent: browsers[browser] })
@@ -202,5 +202,66 @@ describe('cancel', () => {
     const { reader, reasons } = stream(browser)
     await cancel(reader, 'done')
     expect(reasons).toEqual(['done'])
+  })
+})
+
+describe('ready', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /** Dials that come to something when the test says so, and what came of them. */
+  const page = (browser: keyof typeof browsers) => {
+    vi.stubGlobal('navigator', { userAgent: browsers[browser] })
+    const dials: { resolve: (found: string) => void, reject: (error: Error) => void }[] = []
+    const got: string[] = []
+    const dropped: string[] = []
+    ready(() => new Promise<string>((resolve, reject) => { dials.push({ resolve, reject }) }), (late) => { dropped.push(late) })
+      .then((found) => { got.push(found) }, (error: Error) => { got.push(error.message) })
+    return { dials, got, dropped }
+  }
+
+  it('Firefox: another dial begins beside one that is never heard, twice at most', async () => {
+    const { dials, got } = page('Firefox')
+    for (const [ms, begun] of [[499, 1], [1, 2], [499, 2], [1, 3], [60_000, 3]] as const) {
+      await vi.advanceTimersByTimeAsync(ms)
+      expect(dials).toHaveLength(begun)
+    }
+    dials[1]!.resolve('the second')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(got).toEqual(['the second'])
+  })
+
+  it.each([[0, 1], [1, 0], [0, 2], [2, 0], [1, 2], [2, 1]])('Firefox: dial %i counts and dial %i is dropped, also where both answer at once', async (first, second) => {
+    for (const apart of [true, false]) {
+      const { dials, got, dropped } = page('Firefox')
+      await vi.advanceTimersByTimeAsync(1_000)
+      dials[first]!.resolve('first')
+      if (apart) await vi.advanceTimersByTimeAsync(0)
+      dials[second]!.resolve('second')
+      await vi.advanceTimersByTimeAsync(0)
+      expect([got, dropped]).toEqual([['first'], ['second']])
+    }
+  })
+
+  it('Firefox: no dial begins once one came to something, a refusal too', async () => {
+    const { dials, got, dropped } = page('Firefox')
+    await vi.advanceTimersByTimeAsync(700)
+    dials[0]!.reject(new Error('refused'))
+    await vi.advanceTimersByTimeAsync(5_000)
+    dials[1]!.resolve('late')
+    await vi.advanceTimersByTimeAsync(0)
+    expect([dials.length, got, dropped]).toEqual([2, ['refused'], ['late']])
+  })
+
+  it.each(['Chromium', 'Safari'] as const)('%s: one dial, however long it takes', async (browser) => {
+    const { dials, got } = page(browser)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(dials).toHaveLength(1)
+    dials[0]!.resolve('it')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(got).toEqual(['it'])
   })
 })

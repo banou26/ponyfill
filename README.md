@@ -357,6 +357,34 @@ that end there, and the server is not told to stop, so a caller that wants it to
 that the server resets until the session closes, about 5 KB of the page's memory each, and lets go of one that was
 cancelled before the reset came. Nothing frees it afterwards.
 
+### `ready`
+
+`transport.ready` of a new session, from `@banou/ponyfill/webtransport`. It takes the function that makes the session, since a
+dial that the browser never sends is made again.
+
+```ts
+import { ready } from '@banou/ponyfill/webtransport'
+
+const transport = await ready(async () => {
+  const transport = new WebTransport(url, { serverCertificateHashes })
+  await transport.ready
+  return transport
+}, (late) => late.close())
+```
+
+Firefox now and then opens the connection and never sends the request for the session on it, so `ready` stays pending for
+good. Measured 2026-12-28, Firefox 162.0.2 on Linux and a server on the same computer, read from the packets with the browser's
+keys: **3 of 150 dials**, each with the connection and the settings of both sides through within 2 ms. A dial that was heard was
+answered in 5 to 111 ms, once in 1.6 s.
+
+**In Firefox a second dial begins beside the first after half a second, and a third after one.** The first that comes to
+something counts, a refusal too, and the second argument gets each session that comes through later. Firefox says nothing of a
+closed port, so there it is for the caller to give up.
+
+**Every other engine dials once.** Chromium holds a dial back for 10 ms, doubled by each one of the page that failed in the last
+five minutes, a minute at most. Measured in Chromium 151 with a server that opened after 48 s: reached 2 s later, and with the
+further dials not within 200 s.
+
 ### `createMediaElementSource`
 
 `AudioContext.createMediaElementSource()`, taking the context as its first argument, from
