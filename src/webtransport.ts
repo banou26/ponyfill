@@ -178,6 +178,10 @@ export const cancel = async (reader: ReadableStreamDefaultReader<Uint8Array>, re
  * something counts, a refusal too, and none begins after it. `drop` gets each one that comes through later. Firefox says
  * nothing of a closed port, so there it is for the caller to give up.
  *
+ * Only for a server on the same computer or network, and never while Firefox may be asking the person for it: a further dial
+ * puts a new question in the place of that one and has the first dial refused. A session then failed after 0.6 s where one dial
+ * had waited (Firefox 162.0.2, 2026-12-28). Further away nothing was lost in 600 dials.
+ *
  * Every other engine dials once. Chromium holds a dial back for 10 ms, doubled by each one of the page that failed in the last
  * five minutes, a minute at most, so more dials at a closed port keep the page out once it opens. Measured the same day in
  * Chromium 151 with a server that opened after 48 s: reached 2 s later, and with the further dials not within 200 s.

@@ -381,6 +381,12 @@ answered in 5 to 111 ms, once in 1.6 s.
 something counts, a refusal too, and the second argument gets each session that comes through later. Firefox says nothing of a
 closed port, so there it is for the caller to give up.
 
+**Only for a server on the same computer or network, and never while Firefox may be asking the person for it.** Since version 160
+Firefox holds such a dial of a public page until the person allows it. A second one puts a new question in the place of that one, and
+the first dial is refused. Measured 2026-12-28 in a client that dialled everything this way: a session failed after 0.6 s where one dial
+had waited, and a page that soon tried again never got its yes. Further away nothing was lost in 600 dials, and each further one
+only takes a place at the server. Firefox 137 to 163 have the fault, and 164 no more on a desktop (bug 2098957).
+
 **Every other engine dials once.** Chromium holds a dial back for 10 ms, doubled by each one of the page that failed in the last
 five minutes, a minute at most. Measured in Chromium 151 with a server that opened after 48 s: reached 2 s later, and with the
 further dials not within 200 s.
