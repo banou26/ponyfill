@@ -226,6 +226,34 @@ three seconds before stopping the torrent anyway.
 there is one, as Chrome's is. Bytes a partial write put down stay written and charged, and the
 specification's other short count is reported the same way, since either way the write did not land.
 
+### `truncate`
+
+`FileSystemSyncAccessHandle.truncate()`, taking the handle as its first argument, from
+`@banou/ponyfill/file-system` only, throwing `QuotaExceededError` when the file length does not fit in
+the storage quota.
+
+```ts
+import { truncate } from '@banou/ponyfill/file-system'
+
+truncate(handle, bytes)
+```
+
+Measured 2026-12-31, headless Firefox 159.0 on macOS, a dedicated worker truncating an OPFS file in a
+fresh persistent profile, without and with `navigator.storage.persist()` granted on the page:
+
+| | no `persist()` grant | `persist()` granted |
+| --- | --- | --- |
+| quota | 10,737,418,240 | 247,166,183,424 |
+| `truncate(1_048_576)` | returns, size 1,048,576 | returns, size 1,048,576 |
+| `truncate(14_393_009_905)` | throws XPCOM exception `NS_ERROR_FILE_NO_DEVICE_SPACE` with empty message, result `0x80520010`, neither `Error` nor `DOMException` | returns, size 14,393,009,905 |
+
+The large length is sparse and left storage usage at 491,520 bytes. A worker has no
+`navigator.storage.persist()`. The refusal is an XPCOM exception rather than a `DOMException`, so code
+that catches `QuotaExceededError` treats it as an unexpected error. **Only
+`NS_ERROR_FILE_NO_DEVICE_SPACE` becomes `QuotaExceededError`**, built from the platform's class where
+there is one. All other errors pass through untouched. `truncate` sets a file's length; it does not
+replace `write`, whose short count handling stays separate.
+
 ### `createSyncAccessHandle`
 
 `FileSystemFileHandle.createSyncAccessHandle()`, taking the file handle as its first argument, from

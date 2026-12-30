@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm'
 import { build } from 'vite-plus'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
-import { createSyncAccessHandle, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, write } from '../src/file-system'
+import { createSyncAccessHandle, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, truncate, write } from '../src/file-system'
 import { engines } from './engines'
 
 /**
@@ -420,6 +420,50 @@ describe('write', () => {
     const refused = new DOMException('over quota', 'QuotaExceededError')
     const h = { write: () => { throw refused } }
     expect(() => write(h, new Uint8Array(1))).toThrow(refused)
+  })
+})
+
+describe('truncate', () => {
+  const handle = (error?: unknown) => {
+    const calls: number[] = []
+    return {
+      calls,
+      truncate: (size: number) => {
+        calls.push(size)
+        if (error !== undefined) throw error
+      },
+    }
+  }
+
+  it('hands the length on and returns nothing', () => {
+    const h = handle()
+    expect(truncate(h, 14_393_009_905)).toBeUndefined()
+    expect(h.calls).toEqual([14_393_009_905])
+  })
+
+  it('throws QuotaExceededError for Firefox\'s NS_ERROR_FILE_NO_DEVICE_SPACE', () => {
+    // Firefox 159: a raw XPCOM exception with an empty message, neither an Error nor a DOMException
+    const refused = { name: 'NS_ERROR_FILE_NO_DEVICE_SPACE', message: '', result: 0x80520010 }
+    expect(() => truncate(handle(refused), 14_393_009_905))
+      .toThrow(expect.objectContaining({
+        name: 'QuotaExceededError',
+        message: 'the storage quota refused 14393009905 bytes',
+      }))
+  })
+
+  it('builds the refusal from the QuotaExceededError class where the platform has one', () => {
+    class QuotaExceededError extends DOMException {
+      constructor (message: string) { super(message, 'QuotaExceededError') }
+    }
+    vi.stubGlobal('QuotaExceededError', QuotaExceededError)
+    expect(() => truncate(handle({ name: 'NS_ERROR_FILE_NO_DEVICE_SPACE', message: '' }), 8)).toThrow(QuotaExceededError)
+  })
+
+  it('lets every other error through untouched', () => {
+    const locked = new DOMException('another handle is open', 'NoModificationAllowedError')
+    expect(() => truncate(handle(locked), 8)).toThrow(locked)
+    const refused = new DOMException('over quota', 'QuotaExceededError')
+    expect(() => truncate(handle(refused), 8)).toThrow(refused)
   })
 })
 

@@ -500,10 +500,18 @@ export const getAsFileSystemHandle = async (item: DataTransferItem): Promise<Fil
 }
 
 /**
- * The one member read. TypeScript's DOM lib declares `FileSystemSyncAccessHandle` for workers only,
- * and a method signature keeps a caller's own narrower declaration of it assignable.
+ * The one member read by each wrapper. TypeScript's DOM lib declares `FileSystemSyncAccessHandle`
+ * for workers only, and a one-method signature keeps a caller's own narrower declaration assignable.
  */
 type SyncAccessHandle = { write(buffer: AllowSharedBufferSource, options?: { at?: number }): number }
+
+type SyncTruncateHandle = { truncate(size: number): void }
+
+const quotaExceeded = (message: string): DOMException => {
+  // TypeScript's DOM lib does not declare the class yet
+  const Refusal = (globalThis as { QuotaExceededError?: new (message: string) => DOMException }).QuotaExceededError
+  return Refusal ? new Refusal(message) : new DOMException(message, 'QuotaExceededError')
+}
 
 /**
  * Same as `handle.write(buffer, options)` on a `FileSystemSyncAccessHandle`, with the handle as the
@@ -537,13 +545,48 @@ type SyncAccessHandle = { write(buffer: AllowSharedBufferSource, options?: { at?
  */
 export const write = (handle: SyncAccessHandle, buffer: AllowSharedBufferSource, options?: { at?: number }): number => {
   const written = handle.write(buffer, options)
-  if (written < buffer.byteLength) {
-    const message = `the storage quota took ${written} of ${buffer.byteLength} bytes`
-    // TypeScript's DOM lib does not declare the class yet
-    const Refusal = (globalThis as { QuotaExceededError?: new (message: string) => DOMException }).QuotaExceededError
-    throw Refusal ? new Refusal(message) : new DOMException(message, 'QuotaExceededError')
-  }
+  if (written < buffer.byteLength) throw quotaExceeded(`the storage quota took ${written} of ${buffer.byteLength} bytes`)
   return written
+}
+
+/**
+ * Same as `handle.truncate(size)` on a `FileSystemSyncAccessHandle`, with the handle as the first
+ * argument, throwing `QuotaExceededError` on every engine when the file length does not fit in the
+ * storage quota. From `@banou/ponyfill/file-system` only.
+ *
+ *     import { truncate } from '@banou/ponyfill/file-system'
+ *     truncate(handle, bytes)
+ *
+ * ## What was measured, on what, and when
+ *
+ * 2026-12-31, macOS, headless Playwright Firefox 159.0, a dedicated worker truncating an OPFS file in
+ * a fresh persistent profile. Without a `persist()` grant the quota was 10,737,418,240 bytes; a
+ * `persist()` grant on the page raised it to 247,166,183,424 bytes. A worker has no
+ * `navigator.storage.persist()`.
+ *
+ * | | no `persist()` grant | `persist()` granted |
+ * | --- | --- | --- |
+ * | `truncate(1_048_576)` | returns, size 1,048,576 | returns, size 1,048,576 |
+ * | `truncate(14_393_009_905)` | throws an XPCOM exception named `NS_ERROR_FILE_NO_DEVICE_SPACE`, empty `message`, result `0x80520010`, neither an `Error` nor a `DOMException` | returns, size 14,393,009,905 |
+ *
+ * The large length is sparse: storage usage stayed 491,520 bytes. The quota refusal is an XPCOM
+ * exception rather than a `DOMException`, so a caller that catches `QuotaExceededError` treats it as
+ * an unexpected failure.
+ *
+ * ## The pick
+ *
+ * Only `NS_ERROR_FILE_NO_DEVICE_SPACE` throws `QuotaExceededError`, built from the platform's own
+ * `QuotaExceededError` class where there is one, as `write` does. Every other error passes through
+ * untouched. `truncate` sets a file's length and does not replace `write`, whose short count handling
+ * stays separate.
+ */
+export const truncate = (handle: SyncTruncateHandle, size: number): void => {
+  try {
+    handle.truncate(size)
+  } catch (error) {
+    if ((error as { name?: unknown } | null | undefined)?.name !== 'NS_ERROR_FILE_NO_DEVICE_SPACE') throw error
+    throw quotaExceeded(`the storage quota refused ${size} bytes`)
+  }
 }
 
 type SyncAccessOptions = { mode?: 'readwrite' | 'read-only' | 'readwrite-unsafe' }
