@@ -55,7 +55,8 @@ for (const [engine, launch] of engines) {
     afterEach(() => page?.close())
     afterAll(() => browser?.close())
 
-    const settled = () => page.waitForTimeout(250)
+    // by the page's own clock, since GitHub's Mac runs the timers of a page up to 1 s late (2027-01-01)
+    const settled = () => page.evaluate(() => new Promise<void>(resolve => { setTimeout(resolve, 250) }))
     const has = (what: string) => page.waitForFunction(what, undefined, { timeout: 5_000 })
     /** Runs it in the app. By a message, since WebKit takes a script of Playwright's in a frame for a press there. */
     const tell = (code: string) => page.evaluate(data => frames[0]!.postMessage(data, '*'), code)
