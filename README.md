@@ -921,6 +921,35 @@ another handler calls `preventDefault()` nothing gets the focus. The attribute g
 Safari would stop at the control with Tab otherwise, which is a setting of the person. In every other browser it does
 nothing.
 
+### `getActiveElement`
+
+`document.activeElement`, taking the document as its first argument, from `@banou/ponyfill/focus` only, which names the
+frame that has the keyboard, in Firefox too.
+
+```ts
+import { getActiveElement } from '@banou/ponyfill/focus'
+
+const holder = getActiveElement(document)
+```
+
+A page holds two frames, `app` and `panel`. In each stand a field and two frames more, and each of the pages is a
+website of its own. What the outer page names as active, measured 2027-01-01 with real presses on Linux, in Firefox 153
+and 161 and in Chrome 158, when somebody goes
+
+| from | to | Chrome | Firefox |
+| --- | --- | --- | --- |
+| the page itself | anything in `app` | `app` | `app` |
+| a frame in `app` | the other one, or the field of `app` | `app` | **`<body>`** |
+| anything in `app` | anything in `panel` | `panel` | `panel` |
+
+Firefox goes on naming `<body>` until the keyboard leaves `app`, with `document.hasFocus()` true and without an event, so
+it looks as if somebody had pressed beside everything. A card that gives the keyboard back when it closes then gives it
+to nobody.
+
+**The pick is the frame, as in Chrome.** Between the `blur` of the window and its next `focus`, `<body>` means the frame
+that Firefox named last. That one is looked for each 100 ms, in Firefox alone and only while the page itself does not
+have the keyboard. So it is known from the first call on: call it once as you make the frame, before somebody is in it.
+
 ### `convertToBlob`
 
 `OffscreenCanvas.convertToBlob()`, taking the canvas as its first argument, from `@banou/ponyfill/canvas` only, which

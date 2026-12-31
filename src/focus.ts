@@ -41,3 +41,72 @@ export const onmousedown = (event: MouseEvent): void => {
   // the words of a label hand the focus on with the click, which follows in the same task
   addEventListener('mouseup', () => setTimeout(() => control.removeAttribute('tabindex')), { once: true, capture: true })
 }
+
+// somebody's two presses lie further apart
+const LOOK_MS = 100
+
+/** The frame that a document named last, while its own window does not have the keyboard. */
+const frames = new WeakMap<Document, { last?: Element }>()
+
+const watchFrames = (document: Document) => {
+  const win = document.defaultView!
+  const named: { last?: Element } = {}
+  let looks = 0
+  const look = () => {
+    const { activeElement } = document
+    if (activeElement?.localName === 'iframe') named.last = activeElement
+    looks = win.setTimeout(look, LOOK_MS)
+  }
+  win.addEventListener('blur', () => {
+    win.clearTimeout(looks)
+    look()
+  })
+  win.addEventListener('focus', () => {
+    win.clearTimeout(looks)
+    delete named.last
+  })
+  // a page in a frame hears neither as somebody goes from the page around straight into a frame of it
+  if (!document.hasFocus() || document.activeElement?.localName === 'iframe') look()
+  frames.set(document, named)
+  return named
+}
+
+/**
+ * `document.activeElement`, which names the frame that has the keyboard, in Firefox too. From
+ * `@banou/ponyfill/focus` only.
+ *
+ *     import { getActiveElement } from '@banou/ponyfill/focus'
+ *     getActiveElement(document)
+ *
+ * ## What was measured, on what, and when
+ *
+ * 2027-01-01, real presses on Linux, Firefox 153 and 161 and Chrome 158. A page holds two frames, `app` and
+ * `panel`, in each stand a field and two frames more, and each of the pages is a website of its own. What the outer
+ * page names as active when somebody goes
+ *
+ * | from | to | Chrome | Firefox |
+ * | --- | --- | --- | --- |
+ * | the page itself | anything in `app` | `app` | `app` |
+ * | a frame in `app` | the other one, or the field of `app` | `app` | **`<body>`** |
+ * | anything in `app` | anything in `panel` | `panel` | `panel` |
+ *
+ * It goes on naming `<body>` until the keyboard leaves `app`, with `document.hasFocus()` true and no event of its own
+ * window, so it looks as if somebody had pressed beside everything. Playwright's Firefox does not show it: there all
+ * pages share one process.
+ *
+ * ## The pick
+ *
+ * The frame, as in Chrome. The window does hear `blur` as the keyboard goes into a frame and `focus` as it comes back.
+ * Between the two `<body>` means the frame that Firefox named last, which is looked for each 100 ms, in Firefox alone
+ * and only while the page itself does not have the keyboard. So the frame is known from the first call on: call it
+ * once as you make the frame, before somebody is in it.
+ *
+ * What it gives up: where a script moves the focus into another frame and within those 100 ms on inside of it, the
+ * answer is the frame before.
+ */
+export const getActiveElement = (document: Document): Element | null => {
+  const { activeElement } = document
+  if (!navigator.userAgent.includes('Firefox/')) return activeElement
+  const { last } = frames.get(document) ?? watchFrames(document)
+  return activeElement === document.body && last?.isConnected && document.hasFocus() ? last : activeElement
+}
