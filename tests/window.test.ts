@@ -169,7 +169,8 @@ for (const [engine, launch] of engines.filter(([engine]) => engine === 'Chromium
         const { ways } = window as unknown as { ways: Record<string, typeof window.open> }
         ;(button as HTMLElement).onclick = () => { ways[way]!(address, '_blank', features); if (thenGone) frameElement!.remove() }
       }, { way, address, features: POPUP, thenGone })
-      const [opened] = await Promise.all([page.context().waitForEvent('page'), button.click({ noWaitAfter: true })])
+      // by script: on a busy machine the mouse misses a frame that has a process of its own. And later, since a frame that goes takes the answer along
+      const [opened] = await Promise.all([page.context().waitForEvent('page'), button.evaluate(button => { setTimeout(() => (button as HTMLElement).click()) })])
       await opened.waitForURL(address, { timeout: 10_000 })
     }
 
