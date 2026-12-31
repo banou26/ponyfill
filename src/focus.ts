@@ -110,3 +110,70 @@ export const getActiveElement = (document: Document): Element | null => {
   const { last } = frames.get(document) ?? watchFrames(document)
   return activeElement === document.body && last?.isConnected && document.hasFocus() ? last : activeElement
 }
+
+/**
+ * For a page that shows one frame and takes no keys itself, such as one between an app and a widget of another website:
+ * the focus that this page gets goes on to its frame, for as long as the page stands. From `@banou/ponyfill/focus` only.
+ * It returns what ends that.
+ *
+ *     import { passFocus } from '@banou/ponyfill/focus'
+ *     const stop = passFocus(window, frame)
+ *
+ * ## What was measured, on what, and when
+ *
+ * 2026-12-31 and 2027-01-01, headless on Linux: Chromium 151, Mozilla's Firefox 161 and Playwright's WebKit 26.5.
+ * `focus()` of the page around ends in this page in all three, and the keys are heard here and not in the frame. What
+ * becomes of it once this page gives it to the frame:
+ *
+ * | when | Chromium | Firefox | WebKit |
+ * | --- | --- | --- | --- |
+ * | in the `focus` event | **comes back, 72 of 72** | arrives | **comes back, 72 of 72** |
+ * | a task later | arrives | **leaves the frame again, 15 of 60** | arrives |
+ * | 50 ms later | arrives | arrives | arrives |
+ * | again, while the frame still counts as focused | **stays here, every second time** | arrives | **stays here, every second time** |
+ * | while the frame is empty | **ends in the page at the top, 68 of 68** | arrives | arrives |
+ * | a second after the last press, below another website | arrives | arrives | **stays here until something is pressed here** |
+ *
+ * Firefox brings `contentWindow.focus()` of another process in two messages, less than 10 ms apart, and the second takes
+ * the focus out of the frame with no event. If the page around gives it before this page has loaded, this page has it with
+ * no `focus` event, in all three.
+ *
+ * ## The pick
+ *
+ * 50 ms later, if this page still has it then, so a page around that takes it back at once keeps it. In Firefox 10 ms were
+ * enough, 60 of 60, and the rest is for a slower machine. An empty frame gets it once its page is there. What this page
+ * has at the call goes on too, and a key that comes here sends it on again, since that is the press WebKit waits for. Tab
+ * stops where it did.
+ *
+ * WHAT THAT LOSES: a key within those 50 ms is heard here, and so is the one that WebKit waits for. In Firefox a page of
+ * another process that takes the focus and gives it back in one and the same task brings it here with no event, 9 of 16,
+ * and there too the first key brings it on. A frame whose `sandbox` lacks `allow-same-origin` does not say that it is
+ * empty, and in Chromium loses the focus as above.
+ */
+export const passFocus = (win: Window, frame: HTMLIFrameElement): (() => void) => {
+  const { document } = win
+  const ended = new AbortController()
+  const { signal } = ended
+  let passing: ReturnType<typeof setTimeout> | undefined
+  const stay = () => clearTimeout(passing)
+  const pass = () => {
+    stay()
+    passing = setTimeout(() => {
+      if (!document.hasFocus()) return
+      // not into an empty frame yet: Chromium takes it away as the page of another website comes into it
+      if (frame.contentDocument?.URL === 'about:blank') return pass()
+      // the frame can still be this page's focused element from the last time, and would not take it again
+      frame.blur()
+      frame.focus({ preventScroll: true })
+    }, 50)
+  }
+  win.addEventListener('focus', pass, { signal })
+  win.addEventListener('keydown', pass, { signal })
+  win.addEventListener('blur', stay, { signal })
+  // no event tells of a focus that is here already, and one that is in the frame stays there
+  if (document.activeElement !== frame) pass()
+  return () => {
+    stay()
+    ended.abort()
+  }
+}

@@ -950,6 +950,45 @@ to nobody.
 that Firefox named last. That one is looked for each 100 ms, in Firefox alone and only while the page itself does not
 have the keyboard. So it is known from the first call on: call it once as you make the frame, before somebody is in it.
 
+### `passFocus`
+
+For a page that shows one frame and takes no keys itself, such as one between an app and a widget of another website: the
+focus that this page gets goes on to its frame, for as long as the page stands. From `@banou/ponyfill/focus` only. It
+returns what ends that.
+
+```ts
+import { passFocus } from '@banou/ponyfill/focus'
+
+const stop = passFocus(window, frame)
+```
+
+`focus()` of the page around ends in the page between, and the keys are heard there and not in the frame. What becomes of
+it once the page between gives it to the frame, measured 2026-12-31 and 2027-01-01 on Linux, headless, with Chromium 151,
+Mozilla's Firefox 161 and Playwright's WebKit 26.5:
+
+| when | Chromium | Firefox | WebKit |
+| --- | --- | --- | --- |
+| in the `focus` event | **comes back, 72 of 72** | arrives | **comes back, 72 of 72** |
+| a task later | arrives | **leaves the frame again, 15 of 60** | arrives |
+| 50 ms later | arrives | arrives | arrives |
+| again, while the frame still counts as focused | **stays there, every second time** | arrives | **stays there, every second time** |
+| while the frame is empty | **ends in the page at the top, 68 of 68** | arrives | arrives |
+| a second after the last press, below another website | arrives | arrives | **stays there until something is pressed there** |
+
+Firefox brings `contentWindow.focus()` of another process in two messages, less than 10 ms apart, and the second takes
+the focus out of the frame with no event. If the page around gives it before the page between has loaded, that one has it
+with no `focus` event, in all three.
+
+**The pick is 50 ms later, if the page between still has it then**, so a page around that takes it back at once keeps it.
+In Firefox 10 ms were enough, 60 of 60, and the rest is for a slower machine. An empty frame gets it once its page is
+there. What the page has at the call goes on too, and a key that comes there sends it on again, since that is the press
+WebKit waits for. Tab stops where it did.
+
+What that loses: a key within those 50 ms is heard in the page between, and so is the one that WebKit waits for. In
+Firefox a page of another process that takes the focus and gives it back in one and the same task brings it there with no
+event, 9 of 16, and there too the first key brings it on. A frame whose `sandbox` lacks `allow-same-origin` does not say
+that it is empty, and in Chromium loses the focus as above.
+
 ### `convertToBlob`
 
 `OffscreenCanvas.convertToBlob()`, taking the canvas as its first argument, from `@banou/ponyfill/canvas` only, which
