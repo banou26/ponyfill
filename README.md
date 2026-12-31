@@ -1010,6 +1010,7 @@ lost a script in Chromium 151:
 | the address that the page asked for | **80 of 305** | **46 of 305** | **2 of 305** |
 | the same one with a `#` at its end | 0 of 450 | | |
 
+`caches.match(path, { cacheName })` loses them as well, 11 of 205 with `gc()` every 5 ms, and 0 of 205 with the `#`.
 Chrome 158 does it too, 16 of 270 and 0 of 180. The page of fkn.app lost some in 5 of 402 starts there, with nobody
 calling `gc()`. It takes several pages at a time: of 240 that loaded alone none lost any. Chromium reads a file ahead where
 a worker looks up the very address that a page waits for, and a collection can end that reading. To hold on to the `Cache`
