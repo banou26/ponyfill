@@ -12,15 +12,16 @@ const which = (bin: string) => {
   }
 }
 
-/** Starts the browser at `path`, else the one that `npx playwright-core install` fetched. */
-const launcher = (type: BrowserType, path?: string, options?: LaunchOptions) =>
-  existsSync(path ?? type.executablePath()) ? () => type.launch({ ...options, ...path && { executablePath: path } }) : undefined
+/** Starts the browser at `path`, else the one that `npx playwright-core install` fetched, with a suite's own `args` too. */
+const launcher = (type: BrowserType, path?: string, options?: LaunchOptions) => existsSync(path ?? type.executablePath())
+  ? (args: string[] = []) => type.launch({ ...options, args: [...options?.args ?? [], ...args], ...path && { executablePath: path } })
+  : undefined
 
 /**
  * Each engine a suite can drive, headless and muted, with no launcher where this machine has no such browser. WebKit on a Mac only: on Linux
  * Playwright's plays little through MediaSource, and is not what Safari is.
  */
-export const engines: [string, (() => Promise<Browser>) | undefined][] = [
+export const engines: [string, ((args?: string[]) => Promise<Browser>) | undefined][] = [
   ['Chromium', launcher(chromium, process.env.CHROME_PATH ?? which('google-chrome-stable'), {
     // WebGPU in software, since GitHub's machines have no graphics card
     args: ['--mute-audio', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'],

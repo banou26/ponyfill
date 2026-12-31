@@ -989,6 +989,36 @@ Firefox a page of another process that takes the focus and gives it back in one 
 event, 9 of 16, and there too the first key brings it on. A frame whose `sandbox` lacks `allow-same-origin` does not say
 that it is empty, and in Chromium loses the focus as above.
 
+### `match`
+
+`cache.match()`, taking the cache as its first argument, from `@banou/ponyfill/cache` only, for a service worker that
+answers a page with what it finds.
+
+```ts
+import { match } from '@banou/ponyfill/cache'
+
+const answer = async (request: Request) => await match(await caches.open('files'), request) ?? fetch(request)
+addEventListener('fetch', event => event.respondWith(answer(event.request)))
+```
+
+Chromium can lose such an answer on its way, and the page's request ends with `net::ERR_ABORTED`. Measured 2027-01-01,
+headless on Linux: six pages at a time load 40 scripts each, while four more go away in the middle of loading. How many
+lost a script in Chromium 151:
+
+| the worker looks up | `gc()` in it every 5 ms | every 100 ms | never |
+| --- | --- | --- | --- |
+| the address that the page asked for | **80 of 305** | **46 of 305** | **2 of 305** |
+| the same one with a `#` at its end | 0 of 450 | | |
+
+Chrome 158 does it too, 16 of 270 and 0 of 180. The page of fkn.app lost some in 5 of 402 starts there, with nobody
+calling `gc()`. It takes several pages at a time: of 240 that loaded alone none lost any. Chromium reads a file ahead where
+a worker looks up the very address that a page waits for, and a collection can end that reading. To hold on to the `Cache`
+or to the answer does not prevent it.
+
+**The pick is the same address with a `#` at its end**, in every engine. No cache compares that part, so what is found is
+the same, and Chromium hands it over whole. The page of fkn.app started as fast: 170 ms in the middle, both ways, of 240
+starts each.
+
 ### `convertToBlob`
 
 `OffscreenCanvas.convertToBlob()`, taking the canvas as its first argument, from `@banou/ponyfill/canvas` only, which

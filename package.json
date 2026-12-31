@@ -81,6 +81,11 @@
       "import": "./build/canvas.js",
       "require": "./build/canvas.cjs"
     },
+    "./cache": {
+      "types": "./build/cache.d.ts",
+      "import": "./build/cache.js",
+      "require": "./build/cache.cjs"
+    },
     "./video-rvfc": {
       "types": "./build/video-rvfc.d.ts",
       "import": "./build/video-rvfc.js",
