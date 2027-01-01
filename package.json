@@ -101,6 +101,11 @@
       "import": "./build/abort-signal.js",
       "require": "./build/abort-signal.cjs"
     },
+    "./finalization-registry": {
+      "types": "./build/finalization-registry.d.ts",
+      "import": "./build/finalization-registry.js",
+      "require": "./build/finalization-registry.cjs"
+    },
     "./fetch": {
       "types": "./build/fetch.d.ts",
       "import": "./build/fetch.js",

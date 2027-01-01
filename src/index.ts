@@ -55,6 +55,7 @@ export { RTCPeerConnection } from './webrtc'
 export { MediaSource } from './media-source'
 export { open } from './window'
 export { AbortSignal } from './abort-signal'
+export { FinalizationRegistry } from './finalization-registry'
 export { fetch } from './fetch'
 
 export type { StorageEstimate } from './storage'

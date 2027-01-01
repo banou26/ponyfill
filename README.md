@@ -1250,6 +1250,41 @@ used directly worked in every engine.
 sources can abort. So a signal joined with one that lives as long as the page stays that long too, unless a
 timeout is among them. Everything else is the platform's own class, `instanceof` included.
 
+### `FinalizationRegistry`
+
+The platform's own class, whose callbacks wait while the browser keeps the page for Back, so that Back brings it as it was
+left.
+
+```ts
+import { FinalizationRegistry } from '@banou/ponyfill'
+
+const registry = new FinalizationRegistry<() => void>(release => release())
+registry.register(response, () => controller.abort())
+```
+
+**Chromium throws a stored page out as soon as script would run in it, and the callback of a registry is script, also one that
+does nothing.** Back then loads the page anew, and what was on it is gone. The DevTools protocol names the reason
+`JavaScriptExecution`, and nothing says whose script it was.
+
+Measured 2027-01-01, headless on Linux, Chrome 158. A page registers 100 objects that nothing holds, goes to another page and
+back, and the garbage is collected in between. How often of 10 Back brought it out of the store:
+
+| the registry | |
+| --- | --- |
+| none | 10 |
+| the platform's own | **0** |
+| this one | 10 |
+
+Nobody has to force the collection where a page leaves much behind: an app with a website in its frame, whose library cleans up
+after each call, was thrown out 10 of 10 times on Chromium 151, and came back 12 of 12 with this registry in that library.
+
+**The pick is a callback that runs later.** As the page goes away, its targets are taken out of the platform's registry, and
+they are put back as it is shown again. The callback of one that went meanwhile runs after the next collection. In a worker
+and in Node.js this is the platform's own.
+
+What it does not promise is that Back keeps the page. Every registry on it has to be one of these, those of its libraries too,
+and a browser has other reasons. Firefox and Safari were not measured, since Playwright's keep no page for Back.
+
 ### `fetch`
 
 **In Safari a page that asks for a part of a file can get all of it.** Measured 2026-12-25, in a page and in a worker: a
