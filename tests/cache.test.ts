@@ -353,9 +353,11 @@ for (const [engine, launch] of engines) {
       expect(await addInto(false, room, sizes)).toEqual({ said, found })
     })
 
-    it.runIf(engine === 'Firefox').for([[0, [30_000, 60_000], [0, 0]], [100_000, [50_000, 60_000], [50_000, 0]]] as const)(
-      'the control: what the platform does with room for %i bytes and files of %j', async ([room, sizes, found]) => {
-        expect(await addInto(true, room, sizes)).toEqual({ said: 'kept', found })
+    // either of the two may be the one that finds room
+    it.runIf(engine === 'Firefox').for([[0, [30_000, 60_000], 2], [100_000, [50_000, 60_000], 1]] as const)(
+      'the control: what the platform does with room for %i bytes and files of %j', async ([room, sizes, empty]) => {
+        const { said, found } = await addInto(true, room, sizes)
+        expect({ said, empty: found.filter(size => size === 0).length }).toEqual({ said: 'kept', empty })
       })
   })
 }
