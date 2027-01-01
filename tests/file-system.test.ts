@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { build } from 'vite-plus'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
 import { createSyncAccessHandle, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, truncate, write } from '../src/file-system'
+import { built } from './built'
 import { engines } from './engines'
 
 /**
@@ -527,15 +527,11 @@ type Module = {
 for (const [engine, launch] of engines) {
   describe.skipIf(!launch)(`a handle of a dropped or picked file in ${engine}`, () => {
     let browser: Browser
-    let code: string
+    let modules: Map<string, string>
     let folder: string
 
     beforeAll(async () => {
-      const outputs = await build({ root: join(import.meta.dirname, '..'), logLevel: 'silent', build: { write: false } })
-      const files = [outputs].flat().flatMap(output => 'output' in output ? output.output : [])
-      const file = files.find(({ fileName }) => fileName === 'file-system.js')
-      if (file?.type !== 'chunk') throw new Error('the build made no file-system.js')
-      code = file.code
+      modules = await built
       browser = await launch!()
       if (engine !== 'Chromium') return
       folder = join(mkdtempSync(join(tmpdir(), 'drop-')), 'Show')
@@ -559,9 +555,12 @@ for (const [engine, launch] of engines) {
     const withPage = async <T>(run: (page: Awaited<ReturnType<Browser['newPage']>>, module: JSHandle<Module>) => Promise<T>) => {
       const page = await browser.newPage()
       try {
-        await page.route('https://rig.test/**', route => new URL(route.request().url()).pathname === '/file-system.js'
-          ? route.fulfill({ contentType: 'text/javascript', body: code })
-          : route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="height:400px">' }))
+        await page.route('https://rig.test/**', route => {
+          const code = modules.get(new URL(route.request().url()).pathname)
+          return code === undefined
+            ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="height:400px">' })
+            : route.fulfill({ contentType: 'text/javascript', body: code })
+        })
         await page.goto('https://rig.test/')
         return await run(page, await page.evaluateHandle('import(\'/file-system.js\')') as JSHandle<Module>)
       } finally {

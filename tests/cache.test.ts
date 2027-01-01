@@ -3,8 +3,10 @@ import type { AddressInfo } from 'node:net'
 import type { Browser } from 'playwright-core'
 
 import { createServer } from 'node:http'
+import { firefox } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
 
+import { put } from '../src/cache'
 import { built } from './built'
 import { engines } from './engines'
 
@@ -25,7 +27,7 @@ addEventListener('fetch', event => { if (event.request.url.includes('/files/')) 
 setInterval(() => gc(), 5)`
 
 const PAGES: Record<string, string> = {
-  '/': '<!doctype html><script type=module>import { match } from "/cache.js"; window.match = match</script>',
+  '/': '<!doctype html><script type=module>import * as cache from "/cache.js"; Object.assign(window, cache)</script>',
   '/page': `<!doctype html><script type=module>
     import('/files/1.js').then(() => parent.postMessage('begun', '*'))
     Promise.all(Array.from({ length: ${FILES} }, (_, n) => import('/files/' + n + '.js')))
@@ -39,6 +41,10 @@ beforeAll(async () => {
   const modules = await built
   server = createServer(({ url = '/' }, response) => {
     const { pathname } = new URL(url, 'http://localhost')
+    if (pathname === '/cut') {
+      response.writeHead(200, { 'content-length': 20_000 }).write('a'.repeat(10_000))
+      return setTimeout(() => response.destroy(), 200)
+    }
     const n = /^\/files\/(\d+)\.js$/.exec(pathname)?.[1]
     const code = pathname === '/worker.js' ? WORKER : n === undefined ? modules.get(pathname) : script(Number(n))
     if (code !== undefined) return response.writeHead(200, { 'content-type': 'text/javascript' }).end(code)
@@ -136,5 +142,127 @@ for (const [engine, launch] of engines) {
     it.runIf(engine === 'Chromium')('the control: what the platform does', async () => {
       expect((await load(true, 500)).lost).toBeGreaterThan(0)
     }, 120_000)
+  })
+}
+
+it('put takes a short answer out also where the first delete is refused', async () => {
+  const kept = new Map<string, string>()
+  let refusals = 2
+  const cache = {
+    put: async (request: string, response: Response) => { kept.set(new URL(request).href, (await response.text()).slice(0, 2)) },
+    match: async ({ url }: Request) => { const text = kept.get(url.replace('#', '')); return text === undefined ? undefined : new Response(text) },
+    delete: async (request: string) => {
+      if (refusals-- > 0) throw Object.assign(new Error(), { name: 'NS_ERROR_FILE_NO_DEVICE_SPACE' })
+      return kept.delete(new URL(request).href)
+    },
+  } as unknown as Cache
+  await expect(put(cache, 'https://rig.test/a', new Response('whole'))).rejects.toMatchObject({ name: 'QuotaExceededError' })
+  expect([...kept]).toEqual([])
+  refusals = 100
+  await expect(put(cache, 'https://rig.test/b', new Response('whole'))).rejects.toMatchObject({ name: 'NS_ERROR_FILE_NO_DEVICE_SPACE' })
+})
+
+for (const [engine, launch] of engines) {
+  it.skipIf(!launch)(`put keeps and refuses what the cache itself does in ${engine}, with room`, async () => {
+    const browser = await launch!()
+    try {
+      const page = await browser.newPage()
+      await page.goto(at)
+      const [ours, native] = await page.evaluate(async () => {
+        const { put } = window as unknown as typeof import('../src/cache')
+        const all = async (name: string, keep: typeof put) => {
+          const cache = await caches.open(name)
+          const answers: [RequestInfo | URL, Response][] = [
+            ['/text', new Response('text', { headers: { 'x-a': 'b' } })],
+            [new URL('/big', location.href), new Response('a'.repeat(200_000))],
+            [new Request('/spoken', { headers: { 'accept-language': 'ja' } }), new Response('ja', { headers: { vary: 'accept-language' } })],
+            ['/empty', new Response('')],
+            ['/none', new Response()],
+            ['/text', new Response('a shorter')],
+            ['/page?a', await fetch('/page?a')],
+            ['/opaque', await fetch('/page', { mode: 'no-cors' })],
+            ['/cut', await fetch('/cut')],
+            [new Request('/post', { method: 'POST', body: 'a' }), new Response('a')],
+            ['/part', new Response('a', { status: 206 })],
+          ]
+          const said = []
+          for (const [request, response] of answers) {
+            said.push([String(request instanceof Request ? request.url : request), await keep(cache, request, response).then(() => 'kept', error => (error as Error).name)])
+          }
+          const found = await Promise.all((await cache.keys()).map(async request => {
+            const answer = (await cache.match(request))!
+            return [request.url, answer.url, answer.status, [...answer.headers].filter(([header]) => header !== 'date'), await answer.text()]
+          }))
+          return { said, found }
+        }
+        return [await all('ours', put), await all('native', (cache, request, response) => cache.put(request, response))] as const
+      })
+      expect(ours).toEqual(native)
+      expect(native.said.filter(([, said]) => said === 'kept')).toHaveLength(8)
+      expect(native.found).toHaveLength(7)
+    } finally { await browser.close() }
+  }, 60_000)
+
+  /** One body put into a site with room for about that many bytes: what is said, and how much is found then. */
+  const putInto = async (native: boolean, room: number, size: number) => {
+    const browser = engine === 'Firefox' ? await firefox.launch({
+      executablePath: process.env.FIREFOX_PATH,
+      // in KB, of which one site gets a fifth
+      firefoxUserPrefs: { 'media.volume_scale': '0.0', 'dom.quotaManager.temporaryStorage.fixedLimit': 102_400 },
+    }) : await launch!()
+    try {
+      const page = await browser.newPage()
+      await page.goto(at)
+      if (engine === 'Chromium') {
+        await (await page.context().newCDPSession(page)).send('Storage.overrideQuotaForOrigin', { origin: at, quotaSize: 4 << 20 })
+      }
+      return await page.evaluate(async ({ native, room, size }) => {
+        const { put } = window as unknown as typeof import('../src/cache')
+        // random, since Firefox packs what it stores
+        const body = (length: number) => {
+          const bytes = new Uint8Array(length)
+          for (let from = 0; from < length; from += 65_536) crypto.getRandomValues(bytes.subarray(from, from + 65_536))
+          return new Response(bytes)
+        }
+        const lengthOf = async (cache: Cache, path: string) => {
+          const found = await cache.match(path)
+          return found && (await found.arrayBuffer()).byteLength
+        }
+        // before there is no room, which a new cache needs as well
+        const cache = await caches.open('files')
+        const filler = await caches.open('filler')
+        if (room) await filler.put('/room', body(room))
+        for (const length of [1 << 20, 1 << 16, 1 << 12]) {
+          for (let n = 0; n < 100; n++) {
+            const path = `/${length}-${n}`
+            await filler.put(path, body(length)).catch(() => {})
+            if (await lengthOf(filler, path).catch(() => 0) === length) continue
+            await filler.delete(path)
+            break
+          }
+        }
+        // Firefox refuses this too at first, where there is no room at all
+        for (let tries = 0; room && tries < 50 && !await filler.delete('/room').catch(() => false); tries++) {
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        const said = await (native ? cache.put('/file', body(size)) : put(cache, '/file', body(size)))
+          .then(() => 'kept', (error: unknown) => error instanceof DOMException ? error.name : `no DOMException, ${String((error as Error | undefined)?.name)}`)
+        return { said, found: await lengthOf(cache, '/file') }
+      }, { native, room, size })
+    } finally { await browser.close() }
+  }
+
+  describe.skipIf(!launch || engine === 'WebKit')(`put in a full ${engine}`, { timeout: 60_000 }, () => {
+    const none = { said: 'QuotaExceededError', found: undefined }
+    it.for([
+      [0, 30_000, none], [0, 100_000, none], [100_000, 130_000, none], [100_000, 50_000, { said: 'kept', found: 50_000 }],
+    ] as const)('with room for %i bytes and a body of %i', async ([room, size, expected]) => {
+      expect(await putInto(false, room, size)).toEqual(expected)
+    })
+
+    it.runIf(engine === 'Firefox').for([[0, 30_000, 0], [100_000, 130_000, 65_536]] as const)(
+      'the control: what the platform does with room for %i bytes and a body of %i', async ([room, size, found]) => {
+        expect(await putInto(true, room, size)).toEqual({ said: 'kept', found })
+      })
   })
 }

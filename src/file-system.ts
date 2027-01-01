@@ -1,3 +1,5 @@
+import { isFirefoxRefusal, quotaExceeded } from './quota-exceeded'
+
 /**
  * The File System Access pickers, with the same names and one behaviour picked for each.
  *
@@ -507,12 +509,6 @@ type SyncAccessHandle = { write(buffer: AllowSharedBufferSource, options?: { at?
 
 type SyncTruncateHandle = { truncate(size: number): void }
 
-const quotaExceeded = (message: string): DOMException => {
-  // TypeScript's DOM lib does not declare the class yet
-  const Refusal = (globalThis as { QuotaExceededError?: new (message: string) => DOMException }).QuotaExceededError
-  return Refusal ? new Refusal(message) : new DOMException(message, 'QuotaExceededError')
-}
-
 /**
  * Same as `handle.write(buffer, options)` on a `FileSystemSyncAccessHandle`, with the handle as the
  * first argument, throwing `QuotaExceededError` on every engine when the quota refuses the write.
@@ -584,7 +580,7 @@ export const truncate = (handle: SyncTruncateHandle, size: number): void => {
   try {
     handle.truncate(size)
   } catch (error) {
-    if ((error as { name?: unknown } | null | undefined)?.name !== 'NS_ERROR_FILE_NO_DEVICE_SPACE') throw error
+    if (!isFirefoxRefusal(error)) throw error
     throw quotaExceeded(`the storage quota refused ${size} bytes`)
   }
 }
