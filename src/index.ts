@@ -49,6 +49,7 @@
 
 export { storage } from './storage'
 export { permissions } from './permissions'
+export { locks } from './locks'
 export { showDirectoryPicker, showOpenFilePicker, showSaveFilePicker } from './file-system'
 export { RTCPeerConnection } from './webrtc'
 export { MediaSource } from './media-source'

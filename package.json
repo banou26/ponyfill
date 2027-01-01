@@ -21,6 +21,11 @@
       "import": "./build/permissions.js",
       "require": "./build/permissions.cjs"
     },
+    "./locks": {
+      "types": "./build/locks.d.ts",
+      "import": "./build/locks.js",
+      "require": "./build/locks.cjs"
+    },
     "./file-system": {
       "types": "./build/file-system.d.ts",
       "import": "./build/file-system.js",
