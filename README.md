@@ -950,6 +950,10 @@ to nobody.
 that Firefox named last. That one is looked for each 100 ms, in Firefox alone and only while the page itself does not
 have the keyboard. So it is known from the first call on: call it once as you make the frame, before somebody is in it.
 
+What that loses: where the focus moves into another frame and within those 100 ms on inside of it, the answer is the frame
+before. So it is for somebody who leaves `panel` by a press in a frame of `app`, if `app` takes the keyboard itself within
+about 20 ms of it: `panel` was still named in 3 of 12 such presses in Firefox 161.
+
 ### `passFocus`
 
 For a page that shows one frame and takes no keys itself, such as one between an app and a widget of another website: the
@@ -986,8 +990,9 @@ WebKit waits for. Tab stops where it did.
 
 What that loses: a key within those 50 ms is heard in the page between, and so is the one that WebKit waits for. In
 Firefox a page of another process that takes the focus and gives it back in one and the same task brings it there with no
-event, 9 of 16, and there too the first key brings it on. A frame whose `sandbox` lacks `allow-same-origin` does not say
-that it is empty, and in Chromium loses the focus as above.
+event, 9 of 16, and there too the first key brings it on. A page around that takes the focus back 45 to 55 ms after it gave
+it can lose it to the frame, in Chromium 17 of 60 and in Firefox 10 of 60, in WebKit none of 60. A frame whose `sandbox`
+lacks `allow-same-origin` does not say that it is empty, and in Chromium loses the focus as above.
 
 ### `match`
 

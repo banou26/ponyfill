@@ -102,7 +102,8 @@ const watchFrames = (document: Document) => {
  * once as you make the frame, before somebody is in it.
  *
  * What it gives up: where a script moves the focus into another frame and within those 100 ms on inside of it, the
- * answer is the frame before.
+ * answer is the frame before. The same goes for somebody who leaves `panel` by a press in a frame of `app`, if `app` takes
+ * the keyboard itself within about 20 ms of it: `panel` was still named in 3 of 12 such presses in Firefox 161.
  */
 export const getActiveElement = (document: Document): Element | null => {
   const { activeElement } = document
@@ -147,8 +148,9 @@ export const getActiveElement = (document: Document): Element | null => {
  *
  * WHAT THAT LOSES: a key within those 50 ms is heard here, and so is the one that WebKit waits for. In Firefox a page of
  * another process that takes the focus and gives it back in one and the same task brings it here with no event, 9 of 16,
- * and there too the first key brings it on. A frame whose `sandbox` lacks `allow-same-origin` does not say that it is
- * empty, and in Chromium loses the focus as above.
+ * and there too the first key brings it on. A page around that takes the focus back 45 to 55 ms after it gave it can lose
+ * it to the frame, in Chromium 17 of 60 and in Firefox 10 of 60, in WebKit none of 60. A frame whose `sandbox` lacks
+ * `allow-same-origin` does not say that it is empty, and in Chromium loses the focus as above.
  */
 export const passFocus = (win: Window, frame: HTMLIFrameElement): (() => void) => {
   const { document } = win
