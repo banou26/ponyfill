@@ -1104,7 +1104,7 @@ of a body, and what `cache.match()` finds afterwards:
 
 | room | the body | Firefox 153 | Chromium 151 |
 | --- | --- | --- | --- |
-| none | 1,000 to 60,000 bytes | **resolves**, 60 of 60, and keeps an **empty** answer | `QuotaExceededError`, nothing |
+| none | 1,000 to 60,000 bytes | **resolves**, 59 of 60, and keeps an **empty** answer | `QuotaExceededError`, nothing |
 | none | 65,536 bytes and more | `NS_ERROR_FILE_NO_DEVICE_SPACE`, nothing | `QuotaExceededError`, nothing |
 | 40,000 bytes | 60,000 bytes | **resolves**, 3 of 3, and keeps an **empty** answer | `QuotaExceededError`, nothing |
 | 100,000 bytes | 130,000 bytes | **resolves**, 3 of 3, and keeps the **first 65,536 bytes** | `QuotaExceededError`, nothing |
@@ -1120,6 +1120,10 @@ before, and the call throws the platform's own `QuotaExceededError`, as it does 
 asked for again for a second, and its error is the one that is thrown when it never comes. Every other error passes through
 untouched. What it costs: the body is read twice more. An answer that says nothing of its body, as one of `no-cors`, is not
 checked. While it is read back, another `cache.match()` can still find the short one.
+
+What it cannot prevent: Firefox goes back to an older state of its store where it is closed with little room, and a short
+answer that was taken out lies there again. With about 100 KB of room 29 of 62 closings left fkn.app an empty page. A worker
+that starts a page from its cache therefore counts an empty file as a missing one: then it was 0 of 56.
 
 ### `add`, `addAll`
 
