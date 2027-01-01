@@ -125,6 +125,7 @@ export const put = async (cache: Cache, request: RequestInfo | URL, response: Re
  * | 70,000 bytes | **resolves**, and keeps four and an **empty** one | `QuotaExceededError`, nothing |
  *
  * For the reason that `put` gives. An app that fills its cache for a start without a network then starts with empty files.
+ * Playwright's WebKit 26.5 took 4.7 GB and refused nothing, so what it does without room was not seen.
  *
  * ## The pick
  *

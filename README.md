@@ -1142,7 +1142,7 @@ Measured 2027-01-01, headless on Linux, on a site whose storage is full but for 
 | 70,000 bytes | **resolves**, and keeps four and an **empty** one | `QuotaExceededError`, nothing |
 
 For the reason that `put` has above. An app that fills its cache for a start without a network then starts with empty
-files.
+files. Playwright's WebKit 26.5 took 4.7 GB and refused nothing, so what it does without room was not seen.
 
 **The pick is all or nothing**, as in Chromium and in the specification. In Firefox the files are fetched here, and once
 all have come whole, they are kept with `put`, one after the other. Where one finds no room, all are taken out again.
