@@ -2,6 +2,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Browser } from 'playwright-core'
 
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { firefox } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
@@ -37,10 +38,18 @@ const PAGES: Record<string, string> = {
 
 let server: Server
 let at: string
+let posts = 0
 beforeAll(async () => {
   const modules = await built
-  server = createServer(({ url = '/' }, response) => {
+  server = createServer(({ url = '/', method }, response) => {
     const { pathname } = new URL(url, 'http://localhost')
+    if (method === 'POST') posts++
+    if (pathname === '/moved') return response.writeHead(302, { location: '/page' }).end()
+    if (pathname === '/part') return response.writeHead(206, { 'content-range': 'bytes 0-0/5' }).end('a')
+    if (pathname === '/star') return response.writeHead(200, { vary: '*' }).end('a')
+    // random, since Firefox packs what it stores
+    const size = /^\/bytes\/(\d+)$/.exec(pathname)?.[1]
+    if (size !== undefined) return response.writeHead(200).end(randomBytes(Number(size)))
     if (pathname === '/cut') {
       response.writeHead(200, { 'content-length': 20_000 }).write('a'.repeat(10_000))
       return setTimeout(() => response.destroy(), 200)
@@ -203,8 +212,60 @@ for (const [engine, launch] of engines) {
     } finally { await browser.close() }
   }, 60_000)
 
-  /** One body put into a site with room for about that many bytes: what is said, and how much is found then. */
-  const putInto = async (native: boolean, room: number, size: number) => {
+  it.skipIf(!launch)(`add and addAll keep and refuse what the cache itself does in ${engine}, with room`, async () => {
+    const browser = await launch!()
+    posts = 0
+    try {
+      const page = await browser.newPage()
+      await page.goto(at)
+      const [ours, native] = await page.evaluate(async () => {
+        const { add, addAll } = window as unknown as typeof import('../src/cache')
+        const lists: [string, RequestInfo[]][] = [
+          ['two files', ['/page', '/bytes/3000']],
+          ['one that moved', ['/page', '/moved']],
+          ['none', []],
+          ['one twice', ['/page', '/page']],
+          ['one that is missing', ['/page', '/none']],
+          ['a part of one', ['/page', '/part']],
+          ['one for every header', ['/page', '/star']],
+          ['a post', ['/page', new Request('/bytes/3000', { method: 'POST' })]],
+          ['one not by http', ['/page', 'data:text/plain,a']],
+          ['one with another hash', ['/page', new Request('/bytes/3000', { integrity: `sha256-${btoa('a'.repeat(32))}` })]],
+          ['one that is cut', ['/page', '/cut']],
+        ]
+        const all = async (keepOne: typeof add, keep: typeof addAll) => {
+          const said = []
+          for (const [what, list] of [...lists, ['one alone', []] as const]) {
+            const cache = await caches.open(what)
+            await cache.put('/page', new Response('old'))
+            const answer = await (what === 'one alone' ? keepOne(cache, new URL('/page', location.href)) : keep(cache, list))
+              // each engine has a name of its own for a body that was cut
+              .then(() => 'kept', error => what === 'one that is cut' ? 'refused' : (error as Error).name)
+            const found = await Promise.all((await cache.keys()).map(async request => {
+              const found = (await cache.match(request))!
+              return [request.url, found.url, found.redirected, (await found.arrayBuffer()).byteLength]
+            }))
+            await caches.delete(what)
+            said.push([what, answer, found] as const)
+          }
+          return said
+        }
+        return [await all(add, addAll), await all((cache, request) => cache.add(request), (cache, requests) => cache.addAll(requests as RequestInfo[]))] as const
+      })
+      expect(ours).toEqual(native)
+      expect(native.map(([what, said, found]) => [what, said, found.length])).toEqual([
+        ['two files', 'kept', 2], ['one that moved', 'kept', 2], ['none', 'kept', 1], ['one twice', 'InvalidStateError', 1], ['one that is missing', 'TypeError', 1],
+        ['a part of one', 'TypeError', 1], ['one for every header', 'TypeError', 1], ['a post', 'TypeError', 1], ['one not by http', 'TypeError', 1],
+        ['one with another hash', 'TypeError', 1], ['one that is cut', 'refused', 1], ['one alone', 'kept', 1],
+      ])
+      // the entry from before stays where the list is refused
+      for (const [, said, found] of native) if (said !== 'kept') expect(found).toEqual([[`${at}/page`, '', false, 3]])
+      expect(posts).toBe(0)
+    } finally { await browser.close() }
+  }, 60_000)
+
+  /** What `act` makes of a site that has room for about that many bytes. */
+  const inFull = async <T, A>(room: number, act: (argument: A) => Promise<T>, argument: A) => {
     const browser = engine === 'Firefox' ? await firefox.launch({
       executablePath: process.env.FIREFOX_PATH,
       // in KB, of which one site gets a fifth
@@ -216,9 +277,7 @@ for (const [engine, launch] of engines) {
       if (engine === 'Chromium') {
         await (await page.context().newCDPSession(page)).send('Storage.overrideQuotaForOrigin', { origin: at, quotaSize: 4 << 20 })
       }
-      return await page.evaluate(async ({ native, room, size }) => {
-        const { put } = window as unknown as typeof import('../src/cache')
-        // random, since Firefox packs what it stores
+      await page.evaluate(async room => {
         const body = (length: number) => {
           const bytes = new Uint8Array(length)
           for (let from = 0; from < length; from += 65_536) crypto.getRandomValues(bytes.subarray(from, from + 65_536))
@@ -229,7 +288,7 @@ for (const [engine, launch] of engines) {
           return found && (await found.arrayBuffer()).byteLength
         }
         // before there is no room, which a new cache needs as well
-        const cache = await caches.open('files')
+        await caches.open('files')
         const filler = await caches.open('filler')
         if (room) await filler.put('/room', body(room))
         for (const length of [1 << 20, 1 << 16, 1 << 12]) {
@@ -245,12 +304,31 @@ for (const [engine, launch] of engines) {
         for (let tries = 0; room && tries < 50 && !await filler.delete('/room').catch(() => false); tries++) {
           await new Promise(resolve => setTimeout(resolve, 100))
         }
-        const said = await (native ? cache.put('/file', body(size)) : put(cache, '/file', body(size)))
-          .then(() => 'kept', (error: unknown) => error instanceof DOMException ? error.name : `no DOMException, ${String((error as Error | undefined)?.name)}`)
-        return { said, found: await lengthOf(cache, '/file') }
-      }, { native, room, size })
+      }, room)
+      return await page.evaluate(act as (argument: unknown) => Promise<T>, argument)
     } finally { await browser.close() }
   }
+
+  /** One body put there: what is said, and how much is found then. */
+  const putInto = (native: boolean, room: number, size: number) => inFull(room, async ({ native, size }) => {
+    const { put } = window as unknown as typeof import('../src/cache')
+    const cache = await caches.open('files')
+    const response = await fetch(`/bytes/${size}`)
+    const said = await (native ? cache.put('/file', response) : put(cache, '/file', response))
+      .then(() => 'kept', (error: unknown) => error instanceof DOMException ? error.name : `no DOMException, ${String((error as Error | undefined)?.name)}`)
+    return { said, found: await (await cache.match('/file'))?.arrayBuffer().then(({ byteLength }) => byteLength) }
+  }, { native, size })
+
+  /** Files added there in one go: what is said, and how much of each is found then. */
+  const addInto = (native: boolean, room: number, sizes: readonly number[]) => inFull(room, async ({ native, sizes }) => {
+    const { addAll } = window as unknown as typeof import('../src/cache')
+    const cache = await caches.open('files')
+    const paths = sizes.map(size => `/bytes/${size}`)
+    const said = await (native ? cache.addAll(paths) : addAll(cache, paths)).then(() => 'kept', (error: unknown) => (error as Error).name)
+    const found = []
+    for (const path of paths) found.push(await (await cache.match(path))?.arrayBuffer().then(({ byteLength }) => byteLength) ?? 'nothing')
+    return { said, found }
+  }, { native, sizes })
 
   describe.skipIf(!launch || engine === 'WebKit')(`put in a full ${engine}`, { timeout: 60_000 }, () => {
     const none = { said: 'QuotaExceededError', found: undefined }
@@ -263,6 +341,21 @@ for (const [engine, launch] of engines) {
     it.runIf(engine === 'Firefox').for([[0, 30_000, 0], [100_000, 130_000, 65_536]] as const)(
       'the control: what the platform does with room for %i bytes and a body of %i', async ([room, size, found]) => {
         expect(await putInto(true, room, size)).toEqual({ said: 'kept', found })
+      })
+  })
+
+  describe.skipIf(!launch || engine === 'WebKit')(`addAll in a full ${engine}`, { timeout: 60_000 }, () => {
+    it.for([
+      [0, [30_000, 60_000], 'QuotaExceededError', ['nothing', 'nothing']],
+      [100_000, [50_000, 60_000], 'QuotaExceededError', ['nothing', 'nothing']],
+      [100_000, [20_000, 30_000], 'kept', [20_000, 30_000]],
+    ] as const)('with room for %i bytes and files of %j', async ([room, sizes, said, found]) => {
+      expect(await addInto(false, room, sizes)).toEqual({ said, found })
+    })
+
+    it.runIf(engine === 'Firefox').for([[0, [30_000, 60_000], [0, 0]], [100_000, [50_000, 60_000], [50_000, 0]]] as const)(
+      'the control: what the platform does with room for %i bytes and files of %j', async ([room, sizes, found]) => {
+        expect(await addInto(true, room, sizes)).toEqual({ said: 'kept', found })
       })
   })
 }

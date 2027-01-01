@@ -1121,6 +1121,37 @@ asked for again for a second, and its error is the one that is thrown when it ne
 untouched. What it costs: the body is read twice more. An answer that says nothing of its body, as one of `no-cors`, is not
 checked. While it is read back, another `cache.match()` can still find the short one.
 
+### `add`, `addAll`
+
+`cache.add()` and `cache.addAll()`, taking the cache as their first argument, from `@banou/ponyfill/cache` only, keeping
+every file whole or none of them, and throwing `QuotaExceededError` on every engine when there is no room for all.
+
+```ts
+import { addAll } from '@banou/ponyfill/cache'
+
+addEventListener('install', event => event.waitUntil(caches.open(VERSION).then(cache => addAll(cache, FILES))))
+```
+
+Measured 2027-01-01, headless on Linux, on a site whose storage is full but for the room named here, with files of
+3,000, 8,000, 15,000, 30,000 and 60,000 bytes. What `cache.addAll()` says of them, 10 times each, and what
+`cache.match()` finds afterwards:
+
+| room | Firefox 153 | Chromium 151 |
+| --- | --- | --- |
+| none | **resolves**, and keeps the first one and four **empty** ones | `QuotaExceededError`, nothing |
+| 70,000 bytes | **resolves**, and keeps four and an **empty** one | `QuotaExceededError`, nothing |
+
+For the reason that `put` has above. An app that fills its cache for a start without a network then starts with empty
+files.
+
+**The pick is all or nothing**, as in Chromium and in the specification. In Firefox the files are fetched here, and once
+all have come whole, they are kept with `put`, one after the other. Where one finds no room, all are taken out again.
+Every other engine gets the list as it is, and so does Firefox where the platform always refuses it: another method than
+`GET`, another scheme than HTTP, or one file twice.
+
+What that loses in Firefox: what lay there before goes as well where there is no room, and another `cache.match()` can
+find some of the files while the rest is on its way in. 100 files of 20,000 bytes took 632 ms instead of 145.
+
 ### `convertToBlob`
 
 `OffscreenCanvas.convertToBlob()`, taking the canvas as its first argument, from `@banou/ponyfill/canvas` only, which
