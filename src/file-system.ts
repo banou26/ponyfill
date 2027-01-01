@@ -502,6 +502,37 @@ export const getAsFileSystemHandle = async (item: DataTransferItem): Promise<Fil
 }
 
 /**
+ * Same as `directory.entries()` on a `FileSystemDirectoryHandle`, with the directory as the first argument, listing what
+ * somebody put there and none of the files that Chromium writes beside one that is being saved. From
+ * `@banou/ponyfill/file-system` only.
+ *
+ *     import { entries } from '@banou/ponyfill/file-system'
+ *     for await (const [name, handle] of entries(await navigator.storage.getDirectory())) console.log(name, handle.kind)
+ *
+ * ## What was measured, on what, and when
+ *
+ * 2027-01-01, headless on Linux. Two tabs in processes of their own: one saves `note.json` in OPFS with `createWritable()`,
+ * the other lists the folder. What lies there beside `note.json`:
+ *
+ * | | Chromium 151 | Firefox 153 |
+ * | --- | --- | --- |
+ * | while two saves of it are open | **`note.json.crswap`, `note.json.1.crswap`** | nothing |
+ * | while it is saved without a pause, in 300 listings | **`note.json.crswap`, 221 times** | nothing |
+ * | once the browser was killed during a save, and started again | **`note.json.crswap`** | nothing |
+ *
+ * It holds what was written so far, and goes as the save ends. In the specification (whatwg/fs `90a9c1f`) such a file is no
+ * entry of the folder. Playwright's WebKit has no OPFS on Linux, so it was not measured.
+ *
+ * ## The pick
+ *
+ * No name that ends in `.crswap`, in any engine. What that loses: a file of your own with such a name, and what a killed
+ * browser left behind, which still takes its room.
+ */
+export const entries = async function * (directory: FileSystemDirectoryHandle): AsyncGenerator<[string, FileSystemDirectoryHandle | FileSystemFileHandle]> {
+  for await (const entry of directory.entries()) if (!entry[0].endsWith('.crswap')) yield entry
+}
+
+/**
  * The one member read by each wrapper. TypeScript's DOM lib declares `FileSystemSyncAccessHandle`
  * for workers only, and a one-method signature keeps a caller's own narrower declaration assignable.
  */

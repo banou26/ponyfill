@@ -7,7 +7,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test'
 
-import { createSyncAccessHandle, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, truncate, write } from '../src/file-system'
+import { createSyncAccessHandle, entries, getAsFileSystemHandle, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker, truncate, write } from '../src/file-system'
 import { built } from './built'
 import { engines } from './engines'
 
@@ -519,6 +519,7 @@ describe('createSyncAccessHandle', () => {
 })
 
 type Module = {
+  entries: typeof entries
   getAsFileSystemHandle: typeof getAsFileSystemHandle
   showOpenFilePicker: typeof showOpenFilePicker
   showDirectoryPicker: typeof showDirectoryPicker
@@ -577,6 +578,25 @@ for (const [engine, launch] of engines) {
         return { kind: file!.kind, name: file!.name, content: await (await (file as FileSystemFileHandle).getFile()).text(), text }
       }, module))
       expect(seen).toEqual({ kind: 'file', name: 'note.txt', content: 'content', text: null })
+    }, 60_000)
+
+    // not measured in WebKit
+    it.skipIf(engine === 'WebKit')('lists a folder without what the browser itself writes as a file there is saved', async () => {
+      const seen = await withPage((page, module) => page.evaluate(async ({ entries }) => {
+        const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('notes', { create: true })
+        await folder.getDirectoryHandle('old', { create: true })
+        const saving = await (await folder.getFileHandle('note.json', { create: true })).createWritable()
+        const list = async (listing: AsyncIterable<[string, FileSystemHandle]>) => {
+          const found = []
+          for await (const [name, { kind }] of listing) found.push(`${kind} ${name}`)
+          return found.sort()
+        }
+        const during = { ours: await list(entries(folder)), native: await list(folder.entries()) }
+        await saving.close()
+        return { ...during, after: await list(folder.entries()) }
+      }, module))
+      const there = ['directory old', 'file note.json']
+      expect(seen).toEqual({ ours: there, native: engine === 'Chromium' ? [...there, 'file note.json.crswap'] : there, after: there })
     }, 60_000)
 
     it.each([

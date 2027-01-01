@@ -196,6 +196,32 @@ cannot be read is empty. Dragged text answers `null`, as on the platform.
 
 As with the platform's, ask for every item during the `drop` event, before the first `await`.
 
+### `entries`
+
+`FileSystemDirectoryHandle.entries()`, taking the directory as its first argument, from `@banou/ponyfill/file-system`
+only, listing what somebody put there and none of the files that Chromium writes beside one that is being saved.
+
+```ts
+import { entries } from '@banou/ponyfill/file-system'
+
+for await (const [name, handle] of entries(await navigator.storage.getDirectory())) console.log(name, handle.kind)
+```
+
+Measured 2027-01-01, headless on Linux. Two tabs in processes of their own: one saves `note.json` in OPFS with
+`createWritable()`, the other lists the folder. What lies there beside `note.json`:
+
+| | Chromium 151 | Firefox 153 |
+| --- | --- | --- |
+| while two saves of it are open | **`note.json.crswap`, `note.json.1.crswap`** | nothing |
+| while it is saved without a pause, in 300 listings | **`note.json.crswap`, 221 times** | nothing |
+| once the browser was killed during a save, and started again | **`note.json.crswap`** | nothing |
+
+It holds what was written so far, and goes as the save ends. In the specification such a file is no entry of the folder.
+Playwright's WebKit has no OPFS on Linux, so it was not measured.
+
+**The pick is no name that ends in `.crswap`**, in any engine. What that loses: a file of your own with such a name, and
+what a killed browser left behind, which still takes its room.
+
 ### `write`
 
 `FileSystemSyncAccessHandle.write()`, taking the handle as its first argument, from
@@ -1277,6 +1303,12 @@ With Safari in the iPhone 17 simulator (iOS 26.5), 2026-12-23:
   In a dedicated worker, or in a frame of the same site, it works.
 - An element that a script has focused matches `:focus-visible`, also when a finger came last.
 - In a private tab `navigator.storage.getDirectory()` rejects with an `UnknownError`, while IndexedDB opens.
+
+With Playwright's Chromium 151 and Firefox 153 on Linux, 2027-01-01:
+
+- A `File` from OPFS that another tab saved over since it was opened can no longer be read, 40 of 40 in both, as the File API
+  asks. Chromium says `NotReadableError`, and `NotFoundError` for one that was removed. Firefox says `AbortError` for both. A
+  read that has begun goes on with the old content.
 
 With Playwright's WebKit on macOS 27.2, 2026-12-25:
 
