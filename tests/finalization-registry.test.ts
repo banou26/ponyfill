@@ -105,6 +105,25 @@ for (const [engine, launch] of engines) {
       })
       expect(ours).toEqual(native)
     })
+
+    it('cleans up once when a script says that the page is back', async () => {
+      const page = await browser.newPage()
+      await page.goto(`${at}/`)
+      const cleaned = await page.evaluateHandle(() => {
+        const ran: string[] = []
+        const registry = new (window as unknown as Module).FinalizationRegistry<string>(held => { ran.push(held) })
+        registry.register({}, 'gone')
+        dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+        return { registry, ran }
+      })
+      const ran = async () => {
+        await page.requestGC()
+        return cleaned.evaluate(({ ran }) => ran)
+      }
+      await expect.poll(ran, { timeout: 20_000 }).not.toEqual([])
+      expect(await ran()).toEqual(['gone'])
+      await page.close()
+    })
   })
 }
 

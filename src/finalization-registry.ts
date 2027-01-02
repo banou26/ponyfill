@@ -59,8 +59,9 @@ if (inPage) {
     away = true
     each((cell, { native }) => { native.unregister(cell) })
   })
-  addEventListener('pageshow', ({ persisted }) => {
-    if (!persisted) return
+  addEventListener('pageshow', () => {
+    // a script can send this to a page that never went, whose targets are all watched
+    if (!away) return
     away = false
     each(watch)
   })
